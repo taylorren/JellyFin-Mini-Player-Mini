@@ -147,6 +147,187 @@ namespace RoundSoundMimic.Services
             return item;
         }
 
+        /// <summary>
+        /// Bulk-fetches the display metadata for a set of queue item ids. The ids are
+        /// sent in batches so a very long queue does not exceed the server's URL limit.
+        /// </summary>
+        public async Task<List<JellyfinNowPlayingItem>> FetchItemsAsync(AppConfig config, IReadOnlyList<string> itemIds)
+        {
+            var items = new List<JellyfinNowPlayingItem>();
+            if (itemIds.Count == 0 || string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(config.ApiKey))
+            {
+                return items;
+            }
+
+            var baseUrl = config.ServerUrl.Trim().TrimEnd('/');
+            const int batchSize = 100;
+
+            for (var offset = 0; offset < itemIds.Count; offset += batchSize)
+            {
+                var end = Math.Min(offset + batchSize, itemIds.Count);
+                var batch = new List<string>(end - offset);
+                for (var i = offset; i < end; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(itemIds[i]))
+                    {
+                        batch.Add(itemIds[i]);
+                    }
+                }
+
+                if (batch.Count == 0)
+                {
+                    continue;
+                }
+
+                var url = $"{baseUrl}/Items?ids={Uri.EscapeDataString(string.Join(",", batch))}&enableImages=false&enableUserData=false";
+                if (!string.IsNullOrWhiteSpace(config.UserId))
+                {
+                    url += $"&userId={Uri.EscapeDataString(config.UserId)}";
+                }
+
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                    request.Headers.Add("Authorization", BuildAuthorizationHeader(config));
+                    using var response = await Http.SendAsync(request).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        continue;
+                    }
+
+                    var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var result = JsonSerializer.Deserialize<JellyfinItemsResult>(json, new JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true
+                    });
+
+                    if (result?.Items is { Count: > 0 } fetched)
+                    {
+                        items.AddRange(fetched);
+                    }
+                }
+                catch
+                {
+                    // A failed metadata batch should not hide the rest of the queue.
+                }
+            }
+
+            return items;
+        }
+
+        /// <summary>
+        /// Jumps to an existing entry by asking the player to play the same queue
+        /// starting at <paramref name="startIndex"/>. This is the mechanism Jellyfin
+        /// clients use for remote queue jumps: the queue is re-sent with PlayNow and
+        /// the target index. A queue longer than the server's request-line limit is
+        /// sent as a leading PlayNow window plus PlayLast batches, which restores the
+        /// tail in order. Jumps past the first window start the new queue at the
+        /// target because PlayNow cannot be told to keep history it never received.
+        /// </summary>
+        public async Task<bool> PlayQueueItemAsync(AppConfig config, string sessionId, IReadOnlyList<string> itemIds, int startIndex)
+        {
+            if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(sessionId) || itemIds.Count == 0)
+            {
+                return false;
+            }
+
+            const int batchSize = 180;
+            var index = Math.Clamp(startIndex, 0, itemIds.Count - 1);
+
+            if (itemIds.Count <= batchSize)
+            {
+                return await SendPlayCommandCoreAsync(config, sessionId, "PlayNow", itemIds, index).ConfigureAwait(false);
+            }
+
+            var firstWindow = new List<string>(batchSize);
+            int firstWindowStartIndex;
+            int appendFrom;
+
+            if (index < batchSize)
+            {
+                // Keep the beginning of the queue and the requested position, then
+                // append the tail after PlayNow has started the track.
+                firstWindowStartIndex = index;
+                appendFrom = batchSize;
+                for (var i = 0; i < batchSize; i++)
+                {
+                    firstWindow.Add(itemIds[i]);
+                }
+            }
+            else
+            {
+                // The target is beyond the first window. Start a fresh queue at the
+                // target and keep everything after it (history is unavailable here).
+                firstWindowStartIndex = 0;
+                appendFrom = Math.Min(index + batchSize, itemIds.Count);
+                for (var i = index; i < appendFrom; i++)
+                {
+                    firstWindow.Add(itemIds[i]);
+                }
+            }
+
+            if (!await SendPlayCommandCoreAsync(config, sessionId, "PlayNow", firstWindow, firstWindowStartIndex).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            // Give the target client a moment to install the new queue before the
+            // trailing PlayLast batches arrive over its websocket.
+            await Task.Delay(200).ConfigureAwait(false);
+
+            for (var offset = appendFrom; offset < itemIds.Count; offset += batchSize)
+            {
+                var end = Math.Min(offset + batchSize, itemIds.Count);
+                var tail = new List<string>(end - offset);
+                for (var i = offset; i < end; i++)
+                {
+                    tail.Add(itemIds[i]);
+                }
+
+                // Playback already jumped; a failed tail only shortens the restored
+                // queue, so do not report the whole jump as failed.
+                if (!await SendPlayCommandCoreAsync(config, sessionId, "PlayLast", tail, null).ConfigureAwait(false))
+                {
+                    break;
+                }
+            }
+
+            return true;
+        }
+
+        private static async Task<bool> SendPlayCommandCoreAsync(
+            AppConfig config,
+            string sessionId,
+            string playCommand,
+            IReadOnlyList<string> itemIds,
+            int? startIndex)
+        {
+            if (itemIds.Count == 0)
+            {
+                return false;
+            }
+
+            var baseUrl = config.ServerUrl.Trim().TrimEnd('/');
+            var ids = Uri.EscapeDataString(string.Join(",", itemIds));
+            var url = $"{baseUrl}/Sessions/{sessionId}/Playing?playCommand={playCommand}&itemIds={ids}";
+            if (startIndex is int index)
+            {
+                url += $"&startIndex={Math.Max(0, index)}";
+            }
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, url);
+                request.Headers.Add("Authorization", BuildAuthorizationHeader(config));
+                using var response = await Http.SendAsync(request).ConfigureAwait(false);
+                return response.IsSuccessStatusCode;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public async Task<bool> SeekAsync(AppConfig config, string sessionId, long positionTicks)
         {
             if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(sessionId)) return false;

@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private Canvas? _eqCanvas;
     private Popup? _configPopup;
     private Popup? _menuPopup;
+    private Popup? _queuePopup;
     private AppConfig _config = new();
     private DispatcherTimer? _eqTimer;
     private DispatcherTimer? _vinylTimer;
@@ -72,6 +73,12 @@ public partial class MainWindow : Window
         _eqCanvas = FindName("EqCanvas") as Canvas;
         _configPopup = FindName("ConfigPopup") as Popup;
         _menuPopup = FindName("MenuPopup") as Popup;
+        _queuePopup = FindName("QueuePopup") as Popup;
+        if (_queuePopup is not null)
+        {
+            _queuePopup.DataContext = _viewModel;
+            _queuePopup.PlacementTarget = QueueButton;
+        }
 
         // Initialize tray icon
         var iconImage = FindResource("AppIcon") as ImageSource;
@@ -207,6 +214,45 @@ public partial class MainWindow : Window
         Hide();
     }
 
+    private void QueueButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_queuePopup is null)
+        {
+            return;
+        }
+
+        _queuePopup.IsOpen = !_queuePopup.IsOpen;
+    }
+
+    private void QueuePopup_OnOpened(object? sender, EventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.IsQueueOpen = true;
+        _ = _viewModel.RefreshQueueAsync();
+        ScrollQueueToCurrent();
+    }
+
+    private void QueuePopup_OnClosed(object? sender, EventArgs e)
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.IsQueueOpen = false;
+        }
+    }
+
+    private void QueuePopup_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _queuePopup is not null)
+        {
+            _queuePopup.IsOpen = false;
+            e.Handled = true;
+        }
+    }
+
     private void Window_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ButtonState != MouseButtonState.Pressed)
@@ -256,6 +302,49 @@ public partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.IsPlaying))
         {
             UpdateVinylSpin();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.QueueItems) && _queuePopup?.IsOpen == true)
+        {
+            // The binding has not necessarily generated the new containers yet,
+            // so scroll once the layout pass has run.
+            Dispatcher.BeginInvoke(new Action(ScrollQueueToCurrent), DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>
+    /// Centers the playing queue entry in the popup. The first open used to start at
+    /// the top of a long queue, which forced the user to scroll down to find the
+    /// current track.
+    /// </summary>
+    private void ScrollQueueToCurrent()
+    {
+        if (_viewModel is null || _queuePopup?.IsOpen != true || QueueScrollViewer is null || QueueItemsControl is null)
+        {
+            return;
+        }
+
+        var current = _viewModel.QueueItems.FirstOrDefault(item => item.IsCurrent);
+        if (current is null)
+        {
+            return;
+        }
+
+        QueueItemsControl.UpdateLayout();
+        if (QueueItemsControl.ItemContainerGenerator.ContainerFromItem(current) is not FrameworkElement container)
+        {
+            return;
+        }
+
+        try
+        {
+            var position = container.TransformToAncestor(QueueScrollViewer).Transform(new Point(0, 0));
+            var centered = QueueScrollViewer.VerticalOffset + position.Y -
+                           (QueueScrollViewer.ViewportHeight - container.ActualHeight) / 2;
+            QueueScrollViewer.ScrollToVerticalOffset(Math.Clamp(centered, 0, QueueScrollViewer.ScrollableHeight));
+        }
+        catch
+        {
+            container.BringIntoView();
         }
     }
 
@@ -314,8 +403,15 @@ public partial class MainWindow : Window
         }
 
         // Never steal keys from the config popup (its text boxes need Space, etc.).
-        if (_configPopup?.IsOpen == true || Keyboard.FocusedElement is TextBoxBase)
+        // The same applies while the queue popup is open: Space on a focused queue
+        // button must activate that button, not toggle playback.
+        if (_configPopup?.IsOpen == true || _queuePopup?.IsOpen == true || Keyboard.FocusedElement is TextBoxBase)
         {
+            if (e.Key == Key.Escape && _queuePopup?.IsOpen == true)
+            {
+                _queuePopup.IsOpen = false;
+                e.Handled = true;
+            }
             return;
         }
 

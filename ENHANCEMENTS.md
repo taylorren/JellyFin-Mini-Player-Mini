@@ -1,49 +1,14 @@
 # RoundSoundMimic — Enhancement Ideas
 
 A living list of ideas for improving the remote-control player. Nothing here is
-committed to a release promise; items are grouped by theme and roughly ordered
-by expected value vs. effort.
-
-## UI / UX
-
-- **Time labels near the seek bar** — show `elapsed / remaining` as plain text
-  under (or beside) the seek slider. Tooltips already exist, but visible labels
-  are easier to glance at.
-- **Drag-preview scrubbing** — while dragging the seek slider, show the target
-  timestamp in a small flyout/bubble above the thumb, and only send the seek on
-  release (current debounce sends after 350 ms of settle).
-- **Empty states** — when nothing is playing, show a friendly idle message and
-  dim the transport controls instead of leaving blank artwork + "(no data)".
-- **Ring vs. bar redundancy** — the progress ring and the seek bar show the
-  same value. Options: make the ring show *remaining* time in a different hue,
-  or drop one of the two if the window feels busy.
-- **Shuffle / repeat toggles** — surface Jellyfin's shuffle and repeat modes as
-  small toggle buttons next to Prev/Next (requires `PlayState` command support).
-- **Queue view** — a lightweight popup listing the current Jellyfin queue with
-  tap-to-jump, powered by `GET /Sessions/{id}/Items` queue data.
-- **Volume flyout** — collapse the volume slider into a speaker button that
-  expands a vertical slider on hover, freeing horizontal space for the seek bar.
-- **Tooltips on transport buttons** — Play/Pause, Prev, Next, Heart currently
-  have no tooltips; add short ones (also helps accessibility).
-- **Keyboard shortcuts** — Space = play/pause, arrows = prev/next or seek ±10 s,
-  `F` = favorite. Guard against firing while the config popup has focus.
-- **Tray menu parity** — tray context menu could include play/pause and next in
-  addition to show/exit.
+committed to a release promise. Items that shipped were moved to **Deployed
+already**; obsolete ideas (seek slider, tray menu, session picker) were removed.
 
 ## Playback
 
-- **Immediate visual seek feedback** — optimistic local position already
-  re-seeds after a seek; a small "seeking…" state on the slider would make it
-  clearer when the server is catching up.
-- **Boundary fetch hardening** — if the boundary fetch fails (network hiccup),
-  retry the heartbeat a couple of times before giving up and going idle.
 - **Pause/resume drift check** — on resume, compare local extrapolation against
   a server position fetch every N seconds to correct drift (e.g., after a
   system sleep).
-- **Multi-device session picker** — when more than one session is playing,
-  let the user choose which session to control instead of taking the first.
-- **Transcoding awareness** — surface `TranscodeReasons` from `NowPlayingItem`
-  as a small badge so users know why audio quality is reduced.
 - **Artwork cache keyed by `BuildArtworkKey`** — a repeated full refresh for the same
   item (e.g. the manual fetch that is replayed after a refresh that was already in
   flight) currently downloads and decodes the cover again; a keyed cache would make
@@ -53,21 +18,31 @@ by expected value vs. effort.
 
 - **Fetch telemetry** — log fetch cadence (count per minute, failure rate) to a
   rolling debug file to validate that the polling reduction works as intended.
-- **Single DispatcherTimer audit** — ViewModel now owns the playback timer and
-  MainWindow owns the EQ timer; document which timer owns which concern to
+- **Single DispatcherTimer audit** — ViewModel owns the playback timer and
+  MainWindow owns the vinyl/EQ timers; document which timer owns which concern to
   avoid regressions.
-- **Unit-testable seek math** — extract percent↔ticks conversion into a static
-  helper so it can be unit tested without WPF.
 
 ## Deployed already
 
 - 1-second session probe against the Jellyfin sessions endpoint (a LAN server
   is cheap to query). The earlier network-free local position extrapolation was
   reverted in favour of reading the position directly from the server.
-- Debounced seeks (350 ms) with stale-request dropping (generation counter).
+- The seek bar was removed to keep the layout compact. Elapsed/total time is
+  available from the progress-ring tooltip, and the ring's band is hoverable.
+- Empty playback shows an idle message and dims the transport controls.
+- Queue popup: lists the session queue, highlights the current track, centers it
+  when the popup opens, and jumps playback when a row is clicked. Handles both
+  `PlayState.NowPlayingQueue` and the session-root queue used by Jellyfin Media
+  Player.
+- Transport tooltips on Prev, Play/Pause, Next, Favorite, and Queue.
+- Keyboard shortcuts: Space = play/pause, Left = previous, Right = next,
+  F = favorite. Ignored while the config/queue popup or a text box has focus;
+  Escape closes the queue popup.
+- Transcoding badge: reads `TranscodingInfo.TranscodeReasons` from the active
+  session and shows `TRANSCODING TO <codec>` with a reason tooltip. Hidden when
+  the track is direct-played.
 - Manual commands (Prev/PlayPause/Next) force an immediate fetch and bypass the
   6 s "waiting for update" grace window.
-- Seek re-seeds local tracking from the seek target so ring/slider stay in sync.
 - Vinyl/EQ rendering extracted from MainWindow into `Services/VinylVisualizer`.
 - Vinyl spin is advanced by a code-behind `DispatcherTimer` (a `Stopwatch` supplies
   the delta) instead of a controllable `RepeatBehavior="Forever"` Storyboard, which
@@ -81,8 +56,8 @@ by expected value vs. effort.
   A missing session no longer forces "playing", and the spin timer re-reads
   `IsPlaying` as a safety net against a missed notification.
 - The transport UI is published straight from the session snapshot, before the
-  artwork download and the user-data round trip: the ring, seek bar, icon and vinyl
-  spin update as soon as the server reports the new track instead of after the cover
+  artwork download and the user-data round trip: the ring, icon and vinyl spin
+  update as soon as the server reports the new track instead of after the cover
   arrives (measured with a simulated 800 ms cover download: ring at 0.5 ms instead
   of ~810 ms).
 - The 1-second probe no longer returns early while a full refresh is in flight, so

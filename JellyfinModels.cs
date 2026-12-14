@@ -18,6 +18,23 @@ public sealed class JellyfinSession
     public JellyfinPlayState? PlayState { get; set; }
 
     /// <summary>
+    /// Some clients (notably Jellyfin Media Player) put the queue on the session
+    /// root instead of inside PlayState. Both shapes are read.
+    /// </summary>
+    [JsonPropertyName("NowPlayingQueue")]
+    public List<JellyfinQueueItem>? NowPlayingQueue { get; set; }
+
+    [JsonPropertyName("PlaylistItemId")]
+    public string? PlaylistItemId { get; set; }
+
+    /// <summary>
+    /// Present only while the server is transcoding/remuxing. The reasons are
+    /// reported here on the session, not on NowPlayingItem.
+    /// </summary>
+    [JsonPropertyName("TranscodingInfo")]
+    public JellyfinTranscodingInfo? TranscodingInfo { get; set; }
+
+    /// <summary>
     /// UTC timestamp of the most recent activity reported by the client for this
     /// session. Used to pick the session that is actually playing when several
     /// sessions have a NowPlayingItem at the same time.
@@ -39,6 +56,34 @@ public sealed class JellyfinPlayState
 
     [JsonPropertyName("IsMuted")]
     public bool? IsMuted { get; set; }
+
+    [JsonPropertyName("PlaylistItemId")]
+    public string? PlaylistItemId { get; set; }
+
+    /// <summary>The client-reported play queue. Jellyfin only includes the ids.</summary>
+    [JsonPropertyName("NowPlayingQueue")]
+    public List<JellyfinQueueItem>? NowPlayingQueue { get; set; }
+}
+
+public sealed class JellyfinQueueItem
+{
+    [JsonPropertyName("Id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("PlaylistItemId")]
+    public string? PlaylistItemId { get; set; }
+}
+
+public sealed class JellyfinTranscodingInfo
+{
+    [JsonPropertyName("AudioCodec")]
+    public string? AudioCodec { get; set; }
+
+    [JsonPropertyName("IsAudioDirect")]
+    public bool? IsAudioDirect { get; set; }
+
+    [JsonPropertyName("TranscodeReasons")]
+    public List<string>? TranscodeReasons { get; set; }
 }
 
 public sealed class JellyfinNowPlayingItem
@@ -96,4 +141,10 @@ public sealed class JellyfinUserData
 
     [JsonPropertyName("IsFavorite")]
     public bool? IsFavorite { get; set; }
+}
+
+public sealed class JellyfinItemsResult
+{
+    [JsonPropertyName("Items")]
+    public List<JellyfinNowPlayingItem>? Items { get; set; }
 }

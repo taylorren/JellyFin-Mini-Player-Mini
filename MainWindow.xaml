@@ -166,19 +166,22 @@
 
         <Border Background="{StaticResource PanelBrush}" CornerRadius="18" Padding="24">
             <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Canvas x:Name="DrawingCanvas" Width="640" Height="640" IsHitTestVisible="False">
+                <Canvas x:Name="DrawingCanvas" Width="640" Height="640">
                     <Ellipse x:Name="RingBackground"
                              Width="600"
                              Height="600"
-                             Fill="Transparent"
                              Stroke="{StaticResource RingBackBrush}"
                              StrokeThickness="18"
                              Canvas.Left="20"
-                             Canvas.Top="20" />
+                             Canvas.Top="20">
+                        <Ellipse.ToolTip>
+                            <ToolTip Style="{StaticResource RingToolTipStyle}"
+                                     Content="{Binding RingBackgroundToolTip}" />
+                        </Ellipse.ToolTip>
+                    </Ellipse>
                     <Ellipse x:Name="ProgressRing"
                              Width="600"
                              Height="600"
-                             Fill="Transparent"
                              Stroke="{StaticResource ProgressBrush}"
                              StrokeThickness="18"
                              StrokeStartLineCap="Round"
@@ -187,6 +190,10 @@
                              Canvas.Left="20"
                              Canvas.Top="20"
                              RenderTransformOrigin="0.5,0.5">
+                        <Ellipse.ToolTip>
+                            <ToolTip Style="{StaticResource RingToolTipStyle}"
+                                     Content="{Binding ProgressToolTip}" />
+                        </Ellipse.ToolTip>
                         <Ellipse.RenderTransform>
                             <RotateTransform Angle="-90" />
                         </Ellipse.RenderTransform>
@@ -290,6 +297,30 @@
                                Margin="0,4,0,0"
                                TextAlignment="Center"
                                TextWrapping="Wrap" />
+                    <Border x:Name="TranscodeBadge"
+                            HorizontalAlignment="Center"
+                            Margin="0,6,0,0"
+                            Padding="9,3"
+                            CornerRadius="9"
+                            Background="#1FFF8A2A"
+                            BorderBrush="#66FF8A2A"
+                            BorderThickness="1"
+                            ToolTip="{Binding TranscodeToolTip}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasTranscode}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding TranscodeText}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource AccentBrush}" />
+                    </Border>
                     <TextBlock x:Name="IdleTextBlock"
                                Text="Nothing playing - open Jellyfin to start"
                                Foreground="{StaticResource MutedTextBrush}"
@@ -387,90 +418,20 @@
                                     </Viewbox>
                                 </Button.Content>
                             </Button>
+
+                            <Button x:Name="QueueButton"
+                                    Style="{StaticResource FlatButtonStyle}"
+                                    Width="44"
+                                    Height="38"
+                                    Click="QueueButton_OnClick"
+                                    AutomationProperties.Name="Queue"
+                                    ToolTip="Queue">
+                                <TextBlock Text="&#xE8FD;"
+                                           FontFamily="Segoe MDL2 Assets"
+                                           FontSize="18"
+                                           Foreground="White" />
+                            </Button>
                         </StackPanel>
-                    <StackPanel x:Name="SeekPanel" Style="{StaticResource DimWhenIdle}" 
-                                Orientation="Horizontal" 
-                                HorizontalAlignment="Center" 
-                                VerticalAlignment="Bottom"
-                                Margin="0,10,0,0">
-                        <Slider x:Name="SeekSlider"
-                                Width="280"
-                                Height="20"
-                                Minimum="0"
-                                Maximum="100"
-                                SmallChange="1"
-                                LargeChange="10"
-                                IsSnapToTickEnabled="True"
-                                TickFrequency="1"
-                                Value="{Binding SeekPercent, Mode=TwoWay}"
-                                ToolTip="{Binding SeekToolTip}"
-                                Margin="0,0,8,0">
-                            <Slider.Style>
-                                <Style TargetType="Slider">
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="Slider">
-                                                <Grid>
-                                                    <Border x:Name="SeekTrackBackground"
-                                                            Height="4"
-                                                            Width="280"
-                                                            Background="#33FFFFFF"
-                                                            CornerRadius="2"
-                                                            VerticalAlignment="Center" />
-                                                    <Border x:Name="SeekTrackFill"
-                                                            Height="4"
-                                                            Background="{StaticResource ProgressBrush}"
-                                                            CornerRadius="2"
-                                                            VerticalAlignment="Center"
-                                                            HorizontalAlignment="Left">
-                                                        <Border.Width>
-                                                            <MultiBinding Converter="{StaticResource VolumeWidthConverter}">
-                                                                <Binding Path="Value" RelativeSource="{RelativeSource TemplatedParent}" />
-                                                                <Binding Path="ActualWidth" ElementName="SeekTrackBackground" />
-                                                            </MultiBinding>
-                                                        </Border.Width>
-                                                    </Border>
-                    <Track x:Name="PART_Track">
-                                                        <Track.Thumb>
-                                                            <Thumb Width="14" Height="14" Cursor="Hand">
-                                                                <Thumb.Style>
-                                                                    <Style TargetType="Thumb">
-                                                                        <Setter Property="Template">
-                                                                            <Setter.Value>
-                                                                                <ControlTemplate TargetType="Thumb">
-                                                                                    <Border Background="{StaticResource AccentBrush}"
-                                                                                            BorderBrush="#FFFFFFFF"
-                                                                                            BorderThickness="1"
-                                                                                            CornerRadius="7">
-                                                                                        <Border.Effect>
-                                                                                            <DropShadowEffect BlurRadius="8"
-                                                                                                              Color="#FF8A2A"
-                                                                                                              Opacity="0.8"
-                                                                                                              ShadowDepth="0" />
-                                                                                        </Border.Effect>
-                                                                                    </Border>
-                                                                                </ControlTemplate>
-                                                                            </Setter.Value>
-                                                                        </Setter>
-                                                                    </Style>
-                                                                </Thumb.Style>
-                                                            </Thumb>
-                                                        </Track.Thumb>
-                                                    </Track>
-                                                </Grid>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </Slider.Style>
-                        </Slider>
-                        <TextBlock Text="{Binding SeekToolTip}"
-                                   Foreground="{StaticResource MutedTextBrush}"
-                                   FontSize="11"
-                                   VerticalAlignment="Center"
-                                   Width="80"
-                                   TextAlignment="Center" />
-                    </StackPanel>
                     <StackPanel x:Name="VolumePanel" Style="{StaticResource DimWhenIdle}" 
                                 Orientation="Horizontal" 
                                 HorizontalAlignment="Center" 
@@ -642,6 +603,131 @@
                                 Width="70"
                                 Click="CloseButton_OnClick">Close</Button>
                     </StackPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="QueuePopup"
+               Placement="Top"
+               PlacementTarget="{Binding ElementName=QueueButton}"
+               VerticalOffset="-8"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               PopupAnimation="Fade"
+               Opened="QueuePopup_OnOpened"
+               Closed="QueuePopup_OnClosed">
+            <Border Background="{StaticResource PopupBackgroundBrush}"
+                    BorderBrush="{StaticResource PopupBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="12"
+                    Width="360"
+                    PreviewKeyDown="QueuePopup_OnPreviewKeyDown">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="4" Opacity="0.35" />
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="{Binding QueueCountText}"
+                                   DockPanel.Dock="Right"
+                                   Foreground="{StaticResource MutedTextBrush}"
+                                   FontSize="11"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="Queue"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource PrimaryTextBrush}" />
+                    </DockPanel>
+
+                    <TextBlock Text="{Binding QueueStatusText}"
+                               Foreground="{StaticResource MutedTextBrush}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding QueueStatusText}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <ScrollViewer x:Name="QueueScrollViewer"
+                                  MaxHeight="300"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="QueueItemsControl" ItemsSource="{Binding QueueItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Command="{Binding DataContext.JumpToQueueItemCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"
+                                            Cursor="Hand"
+                                            ToolTip="{Binding Title}"
+                                            HorizontalContentAlignment="Stretch">
+                                        <Button.Style>
+                                            <Style TargetType="Button">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+                                                <Setter Property="Padding" Value="8,6" />
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="ItemBorder"
+                                                                    Background="{TemplateBinding Background}"
+                                                                    CornerRadius="6"
+                                                                    Padding="{TemplateBinding Padding}">
+                                                                <ContentPresenter HorizontalAlignment="Stretch"
+                                                                                  VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource PopupHoverBrush}" />
+                                                                </Trigger>
+                                                                <Trigger Property="IsPressed" Value="True">
+                                                                    <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource PopupPressedBrush}" />
+                                                                </Trigger>
+                                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                    <Setter TargetName="ItemBorder" Property="Background" Value="#26FF8A2A" />
+                                                                </DataTrigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="13"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       FontSize="11"
+                                                       TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Subtitle}" Value="">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </Popup>

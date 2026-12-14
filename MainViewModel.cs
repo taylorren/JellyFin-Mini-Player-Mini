@@ -57,6 +57,8 @@ public class MainViewModel : INotifyPropertyChanged
     private bool _hasPlayback = false;
     private string _playCountText = "";
     private string _formatText = "";
+    private string _transcodeText = "";
+    private string _transcodeToolTip = "";
     private int _volume = 50;
     private int _volumeBeforeMute = 50;
     private bool _isMuted = false;
@@ -68,6 +70,16 @@ public class MainViewModel : INotifyPropertyChanged
     private bool _isUpdatingSeek = false;
     private DateTime _lastManualSeekUtc = DateTime.MinValue;
     private int _seekRequestGeneration = 0;
+
+    // Queue view state. The session only reports item ids, so titles/artists are
+    // fetched separately and cached by item id for the lifetime of the process.
+    private List<QueueEntry> _queueItems = new();
+    private List<JellyfinQueueItem> _sessionQueue = new();
+    private readonly Dictionary<string, JellyfinNowPlayingItem> _queueMetadataCache = new(StringComparer.OrdinalIgnoreCase);
+    private string? _currentPlaylistItemId;
+    private string _lastQueueSignature = string.Empty;
+    private string _queueStatusText = "Open the queue while a track is playing.";
+    private bool _isQueueLoading;
 
     // Timestamp of the session snapshot that produced the current IsPaused value.
     // The newest snapshot wins: a full refresh keeps working (artwork, user data) for
@@ -191,6 +203,27 @@ public class MainViewModel : INotifyPropertyChanged
         set => SetProperty(ref _formatText, value);
     }
 
+    /// <summary>Badge shown when the server transcodes the current track.</summary>
+    public string TranscodeText
+    {
+        get => _transcodeText;
+        private set
+        {
+            if (SetProperty(ref _transcodeText, value))
+            {
+                OnPropertyChanged(nameof(HasTranscode));
+            }
+        }
+    }
+
+    public bool HasTranscode => !string.IsNullOrEmpty(_transcodeText);
+
+    public string TranscodeToolTip
+    {
+        get => _transcodeToolTip;
+        private set => SetProperty(ref _transcodeToolTip, value);
+    }
+
     public string TitleText
     {
         get => _titleText;
@@ -213,6 +246,36 @@ public class MainViewModel : INotifyPropertyChanged
     {
         get => _statusText;
         set => SetProperty(ref _statusText, value);
+    }
+
+    /// <summary>True while the queue popup is open; lets probes keep it in sync.</summary>
+    public bool IsQueueOpen { get; set; }
+
+    public IReadOnlyList<QueueEntry> QueueItems
+    {
+        get => _queueItems;
+        private set
+        {
+            _queueItems = value as List<QueueEntry> ?? value.ToList();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasQueueItems));
+            OnPropertyChanged(nameof(QueueCountText));
+        }
+    }
+
+    public bool HasQueueItems => _queueItems.Count > 0;
+
+    public string QueueCountText => _queueItems.Count switch
+    {
+        0 => string.Empty,
+        1 => "1 track",
+        _ => $"{_queueItems.Count} tracks"
+    };
+
+    public string QueueStatusText
+    {
+        get => _queueStatusText;
+        set => SetProperty(ref _queueStatusText, value);
     }
 
     public double Progress
@@ -298,6 +361,50 @@ public class MainViewModel : INotifyPropertyChanged
         IsPaused = paused;
     }
 
+    /// <summary>
+    /// Publishes the server's transcoding state for the current track. Jellyfin
+    /// reports this on the session (TranscodingInfo), and only while a transcode
+    /// is actually running, so a null value clears the badge.
+    /// </summary>
+    private void ApplyTranscoding(JellyfinSession? session)
+    {
+        var info = session?.TranscodingInfo;
+        var reasons = info?.TranscodeReasons;
+
+        // No info, or audio is direct and no reason was reported: nothing to show.
+        if (info is null || (info.IsAudioDirect != false && (reasons is null || reasons.Count == 0)))
+        {
+            TranscodeText = string.Empty;
+            TranscodeToolTip = string.Empty;
+            return;
+        }
+
+        var codec = string.IsNullOrWhiteSpace(info.AudioCodec)
+            ? string.Empty
+            : $" TO {info.AudioCodec.ToUpperInvariant()}";
+        TranscodeText = $"TRANSCODING{codec}";
+
+        TranscodeToolTip = reasons is { Count: > 0 }
+            ? "Server-side transcode: " + string.Join(", ", reasons.Select(DescribeTranscodeReason))
+            : "The server is converting this track for the player.";
+    }
+
+    private static string DescribeTranscodeReason(string reason)
+    {
+        var chars = new List<char>(reason.Length + 8);
+        for (var i = 0; i < reason.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(reason[i]) && !char.IsUpper(reason[i - 1]))
+            {
+                chars.Add(' ');
+            }
+
+            chars.Add(char.ToLowerInvariant(reason[i]));
+        }
+
+        return new string(chars.ToArray());
+    }
+
     // Config properties
     private string _serverUrlText = "";
     private string _apiKeyText = "";
@@ -331,6 +438,7 @@ public class MainViewModel : INotifyPropertyChanged
     public ICommand FetchCommand { get; }
     public ICommand SaveConfigCommand { get; }
     public ICommand CloseConfigCommand { get; }
+    public ICommand JumpToQueueItemCommand { get; }
 
     public MainViewModel(RoundSoundMimic.Services.IJellyfinService jellyfinService, RoundSoundMimic.Services.ITrayIconService trayIconService)
     {
@@ -348,6 +456,7 @@ public class MainViewModel : INotifyPropertyChanged
         CloseConfigCommand = new RelayCommand(CloseConfigExecute);
         MuteCommand = new RelayCommand(MuteExecute);
         FavoriteCommand = new RelayCommand(ToggleFavoriteExecute);
+        JumpToQueueItemCommand = new RelayCommand<QueueEntry>(JumpToQueueItemExecute);
     }
 
 
@@ -566,8 +675,13 @@ public class MainViewModel : INotifyPropertyChanged
             var session = await FetchActiveSessionAsync(_config);
             var sessionReadUtc = DateTime.UtcNow;
             var nowPlaying = session?.NowPlayingItem;
-            _currentItemId = nowPlaying?.Id;
+            // Don't clear _currentItemId here: the grace window below returns early
+            // for a "just stopped" session, and the probe needs the old item id to
+            // keep detecting playbackEnded until the grace window expires and the
+            // UI actually goes idle. Clearing it here froze the last track on screen
+            // (cover + spinning vinyl) forever after playback stopped.
             _activeSessionId = session?.Id;
+            CaptureQueueSnapshot(session);
             // Only take the play state the server actually reported, and only when
             // this snapshot is the newest one we have seen. During a track-transition
             // gap the session can be missing (the client sent PlaybackStopped but has
@@ -605,14 +719,20 @@ public class MainViewModel : INotifyPropertyChanged
                 _localPositionTicks = 0;
                 UpdateSeekFromPosition(0, 0);
                 Progress = 0;
+                // Clear the ring as well: Progress alone doesn't redraw it, so a
+                // stopped session used to leave the last progress arc frozen.
+                UpdateProgressRing();
                 UpdateTrayNowPlayingText("RoundSound Mimic", string.Empty);
                 StatusText = "No active session";
                 PlayCountText = "";
                 FormatText = "";
+                ApplyTranscoding(null);
                 _lastPlaybackSeenUtc = DateTime.MinValue;
+                ClearQueueState();
                 return;
             }
 
+            _currentItemId = nowPlaying.Id;
             var title = nowPlaying.Name ?? "(unknown title)";
             var artists = nowPlaying.Artists?.Count > 0
                 ? string.Join(", ", nowPlaying.Artists)
@@ -635,6 +755,7 @@ public class MainViewModel : INotifyPropertyChanged
             _currentPositionTicks = _localPositionTicks;
             var artworkKey = BuildArtworkKey(nowPlaying);
             FormatText = nowPlaying.MediaStreams?.FirstOrDefault(s => s.Type == "Audio")?.Codec?.ToUpperInvariant() ?? nowPlaying.Container?.ToUpperInvariant() ?? "";
+            ApplyTranscoding(session);
 
             // Everything the transport UI needs is already in hand, so publish the
             // ring, the seek bar and the play state BEFORE the artwork download and
@@ -693,10 +814,12 @@ public class MainViewModel : INotifyPropertyChanged
             AlbumText = string.Empty;
             PlayCountText = "";
             FormatText = "";
+            ApplyTranscoding(null);
             AlbumArtSource = null;
             _currentRunTimeTicks = 0;
             _currentPositionTicks = 0;
             Progress = 0;
+            UpdateProgressRing();
             UpdateTrayNowPlayingText("RoundSound Mimic", string.Empty);
             StatusText = ex.Message;
         }
@@ -1066,6 +1189,232 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Reloads the queue popup. The session snapshot supplies the queue order and
+    /// the current entry; the bulk item lookup supplies titles/artists for entries
+    /// that are not cached yet.
+    /// </summary>
+    public async Task RefreshQueueAsync()
+    {
+        if (_isQueueLoading)
+        {
+            return;
+        }
+
+        _isQueueLoading = true;
+        QueueStatusText = "Loading queue...";
+
+        try
+        {
+            _config.ServerUrl = ServerUrlText.Trim();
+            _config.ApiKey = ApiKeyText.Trim();
+            _config.UserId = UserIdText.Trim();
+
+            var session = await FetchActiveSessionAsync(_config).ConfigureAwait(true);
+            if (session is null || session.NowPlayingItem is null)
+            {
+                QueueItems = new List<QueueEntry>();
+                QueueStatusText = "Nothing is playing.";
+                return;
+            }
+
+            _activeSessionId = session.Id;
+            CaptureQueueSnapshot(session);
+
+            if (_sessionQueue.Count == 0)
+            {
+                QueueItems = new List<QueueEntry>();
+                QueueStatusText = "This player does not report its queue.";
+                return;
+            }
+
+            var ids = _sessionQueue
+                .Select(q => q.Id)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var missing = ids.Where(id => !_queueMetadataCache.ContainsKey(id)).ToList();
+
+            if (missing.Count > 0)
+            {
+                var fetched = await _jellyfinService.FetchItemsAsync(_config, missing).ConfigureAwait(true);
+                foreach (var item in fetched)
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Id))
+                    {
+                        _queueMetadataCache[item.Id] = item;
+                    }
+                }
+            }
+
+            RebuildQueueItems();
+            QueueStatusText = _queueItems.Count == 0 ? "The queue is empty." : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            TryLog("RefreshQueueAsync", ex);
+            QueueStatusText = "Could not load the queue.";
+        }
+        finally
+        {
+            _isQueueLoading = false;
+        }
+    }
+
+    private async void JumpToQueueItemExecute(QueueEntry entry)
+    {
+        if (entry is null || _sessionQueue.Count == 0)
+        {
+            return;
+        }
+
+        // Jellyfin only reports ids in the session queue. Re-send the whole queue
+        // with PlayNow and the target index; this is how its own clients jump
+        // within a remote session's queue.
+        var ids = new List<string>(_sessionQueue.Count);
+        foreach (var queued in _sessionQueue)
+        {
+            if (string.IsNullOrWhiteSpace(queued.Id))
+            {
+                QueueStatusText = "The queue contains an invalid item.";
+                return;
+            }
+
+            ids.Add(queued.Id);
+        }
+
+        var index = -1;
+        if (!string.IsNullOrWhiteSpace(entry.PlaylistItemId))
+        {
+            index = _sessionQueue.FindIndex(q =>
+                string.Equals(q.PlaylistItemId, entry.PlaylistItemId, StringComparison.OrdinalIgnoreCase));
+        }
+        if (index < 0 && !string.IsNullOrWhiteSpace(entry.Id))
+        {
+            index = _sessionQueue.FindIndex(q =>
+                string.Equals(q.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
+        }
+        if (index < 0 || index >= ids.Count)
+        {
+            QueueStatusText = "That track is no longer in the queue.";
+            return;
+        }
+
+        _config.ServerUrl = ServerUrlText.Trim();
+        _config.ApiKey = ApiKeyText.Trim();
+        _config.UserId = UserIdText.Trim();
+
+        var sessionId = await EnsureActiveSessionIdAsync().ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            QueueStatusText = "No active session to control.";
+            return;
+        }
+
+        QueueStatusText = $"Jumping to {entry.Title}...";
+        var sent = await _jellyfinService.PlayQueueItemAsync(_config, sessionId, ids, index).ConfigureAwait(true);
+        if (!sent)
+        {
+            QueueStatusText = "Could not jump to that track.";
+            return;
+        }
+
+        await RefreshAfterCommandAsync(expectPlayStateChange: false).ConfigureAwait(true);
+        await RefreshQueueAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>Stores the queue portion of a session snapshot without touching the UI.</summary>
+    private void CaptureQueueSnapshot(JellyfinSession? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        if (session.NowPlayingQueue is { } rootQueue)
+        {
+            _sessionQueue = rootQueue;
+        }
+        else if (session.PlayState?.NowPlayingQueue is { } playStateQueue)
+        {
+            _sessionQueue = playStateQueue;
+        }
+
+        _currentPlaylistItemId = session.PlaylistItemId ?? session.PlayState?.PlaylistItemId;
+
+        // While the popup is open, keep the current-track highlight in sync with the
+        // probe. Titles are already cached after the first load, so this is free.
+        if (IsQueueOpen && BuildQueueSignature() != _lastQueueSignature)
+        {
+            RebuildQueueItems();
+            if (_sessionQueue.Any(q =>
+                    !string.IsNullOrWhiteSpace(q.Id) && !_queueMetadataCache.ContainsKey(q.Id)))
+            {
+                _ = RefreshQueueAsync();
+            }
+        }
+    }
+
+    private void ClearQueueState()
+    {
+        _sessionQueue = new List<JellyfinQueueItem>();
+        _currentPlaylistItemId = null;
+        _lastQueueSignature = string.Empty;
+        QueueItems = new List<QueueEntry>();
+        if (!_isQueueLoading)
+        {
+            QueueStatusText = "Nothing is playing.";
+        }
+    }
+
+    private void RebuildQueueItems()
+    {
+        var entries = new List<QueueEntry>(_sessionQueue.Count);
+        for (var i = 0; i < _sessionQueue.Count; i++)
+        {
+            var queued = _sessionQueue[i];
+            if (string.IsNullOrWhiteSpace(queued.Id))
+            {
+                continue;
+            }
+
+            _queueMetadataCache.TryGetValue(queued.Id, out var metadata);
+            var subtitle = metadata?.Artists?.Count > 0
+                ? string.Join(", ", metadata.Artists)
+                : metadata?.Album ?? string.Empty;
+            var isCurrent = !string.IsNullOrWhiteSpace(_currentPlaylistItemId)
+                ? string.Equals(queued.PlaylistItemId, _currentPlaylistItemId, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(queued.Id, _currentItemId, StringComparison.OrdinalIgnoreCase);
+
+            entries.Add(new QueueEntry
+            {
+                Id = queued.Id,
+                PlaylistItemId = queued.PlaylistItemId,
+                Title = metadata?.Name ?? "Loading...",
+                Subtitle = subtitle,
+                IsCurrent = isCurrent
+            });
+        }
+
+        _lastQueueSignature = BuildQueueSignature();
+        QueueItems = entries;
+    }
+
+    private string BuildQueueSignature()
+    {
+        var parts = new List<string>(_sessionQueue.Count + 2)
+        {
+            _currentItemId ?? string.Empty,
+            _currentPlaylistItemId ?? string.Empty
+        };
+        foreach (var queued in _sessionQueue)
+        {
+            parts.Add($"{queued.Id}|{queued.PlaylistItemId}");
+        }
+        return string.Join(";", parts);
+    }
+
     private async Task<string?> EnsureActiveSessionIdAsync()
     {
         if (!string.IsNullOrWhiteSpace(_activeSessionId))
@@ -1077,6 +1426,7 @@ public class MainViewModel : INotifyPropertyChanged
         {
             var session = await FetchActiveSessionAsync(_config);
             _activeSessionId = session?.Id;
+            CaptureQueueSnapshot(session);
             ApplyPlayState(session?.PlayState?.IsPaused, DateTime.UtcNow);
             return _activeSessionId;
         }
@@ -1223,6 +1573,7 @@ public class MainViewModel : INotifyPropertyChanged
             var sessionReadUtc = DateTime.UtcNow;
             var nowPlaying = session?.NowPlayingItem;
             var serverItemId = nowPlaying?.Id;
+            CaptureQueueSnapshot(session);
 
             var itemChanged = !string.Equals(serverItemId, _currentItemId, StringComparison.OrdinalIgnoreCase);
             var playbackStarted = nowPlaying is not null && _currentItemId is null;
@@ -1246,6 +1597,7 @@ public class MainViewModel : INotifyPropertyChanged
                 // "paused" for the whole artwork download. The newest snapshot wins
                 // (see ApplyPlayState).
                 ApplyPlayState(session?.PlayState?.IsPaused, sessionReadUtc);
+                ApplyTranscoding(session);
 
                 // Position/seek are only synced for the track the UI is already
                 // showing; otherwise the ring would jump to the new track before its
@@ -1280,6 +1632,45 @@ public class MainViewModel : INotifyPropertyChanged
     }
 
 
+}
+
+public class RelayCommand<T> : ICommand
+    where T : class
+{
+    private readonly Action<T> _execute;
+    private readonly Func<T, bool>? _canExecute;
+
+    public RelayCommand(Action<T> execute, Func<T, bool>? canExecute = null)
+    {
+        _execute = execute ?? throw new ArgumentNullException(nameof(execute));
+        _canExecute = canExecute;
+    }
+
+    public event EventHandler? CanExecuteChanged
+    {
+        add => CommandManager.RequerySuggested += value;
+        remove => CommandManager.RequerySuggested -= value;
+    }
+
+    public bool CanExecute(object? parameter)
+        => parameter is T value && (_canExecute?.Invoke(value) ?? true);
+
+    public void Execute(object? parameter)
+    {
+        if (parameter is T value)
+        {
+            _execute(value);
+        }
+    }
+}
+
+public sealed class QueueEntry
+{
+    public string? Id { get; init; }
+    public string? PlaylistItemId { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string Subtitle { get; init; } = string.Empty;
+    public bool IsCurrent { get; init; }
 }
 
 public class RelayCommand : ICommand
