@@ -24,7 +24,15 @@
         <SolidColorBrush x:Key="PrimaryTextBrush" Color="#F2F2F2" />
         <SolidColorBrush x:Key="SecondaryTextBrush" Color="#D8D8D8" />
         <SolidColorBrush x:Key="MutedTextBrush" Color="#7A7F8A" />
-        <SolidColorBrush x:Key="BandBrush" Color="#B4000000" />
+        <!-- Radial scrim drawn over the artwork in place of the old capsule band:
+             dark where the text stack sits, fading out towards the rim so the
+             spinning cover stays visible around the edge. -->
+        <RadialGradientBrush x:Key="DiscScrimBrush" GradientOrigin="0.5,0.5" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+            <GradientStop Offset="0.0" Color="#BF000000" />
+            <GradientStop Offset="0.58" Color="#A6000000" />
+            <GradientStop Offset="0.80" Color="#66000000" />
+            <GradientStop Offset="1.0" Color="#00000000" />
+        </RadialGradientBrush>
         <SolidColorBrush x:Key="InnerCircleBrush" Color="#9E9E9E" />
         <SolidColorBrush x:Key="ButtonBorderBrush" Color="#D0D0D0" />
         <SolidColorBrush x:Key="ButtonTextBrush" Color="#1F1F1F" />
@@ -216,9 +224,11 @@
                                               ShadowDepth="0" />
                         </Canvas.Effect>
                     </Canvas>
-                    <Ellipse x:Name="InnerCircle" Width="520" Height="520" Fill="{StaticResource InnerCircleBrush}" Canvas.Left="60" Canvas.Top="60" IsHitTestVisible="False" />
-                    <Path x:Name="BandPath" Fill="{StaticResource BandBrush}" />
-                    <Grid Canvas.Left="67" Canvas.Top="67" Width="506" Height="506" IsHitTestVisible="False">
+                    <!-- Sized so the disc meets the progress ring's inner stroke edge
+                         (ring: 600 at 20,20 with an 18px stroke -> inner radius 291),
+                         leaving no transparent annulus between ring and record. -->
+                    <Ellipse x:Name="InnerCircle" Width="582" Height="582" Fill="{StaticResource InnerCircleBrush}" Canvas.Left="29" Canvas.Top="29" IsHitTestVisible="False" />
+                    <Grid Canvas.Left="36" Canvas.Top="36" Width="568" Height="568" IsHitTestVisible="False">
                         <!-- Vinyl Record Base -->
                         <Ellipse RenderTransformOrigin="0.5,0.5">
                             <Ellipse.RenderTransform>
@@ -257,14 +267,20 @@
                                 </RadialGradientBrush>
                             </Ellipse.OpacityMask>
                         </Ellipse>
-                        
-                        <!-- Vinyl Center Hole -->
-                        <Ellipse Width="32"
-                                 Height="32"
-                                 Fill="Black"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center" />
+                        <!-- (The 32px vinyl centre hole was removed: it sat behind the
+                             format text and read as a stray black dot.) -->
                     </Grid>
+                    <!-- Whole-disc radial scrim (replaces the old capsule band). It sits
+                         above the artwork so it actually darkens the cover instead of
+                         only bleeding through its 0.75 opacity, and it fades out at the
+                         rim so the art stays vivid at the edge. -->
+                    <Ellipse x:Name="DiscScrim"
+                             Width="568"
+                             Height="568"
+                             Canvas.Left="36"
+                             Canvas.Top="36"
+                             Fill="{StaticResource DiscScrimBrush}"
+                             IsHitTestVisible="False" />
                 </Canvas>
 
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="420">

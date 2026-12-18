@@ -104,8 +104,6 @@ public partial class MainWindow : Window
         _visualizer.Bind(
             _eqCanvas,
             FindName("ProgressRing") as Ellipse,
-            FindName("InnerCircle") as FrameworkElement,
-            FindName("BandPath") as Path,
             FindName("EqGlowEffect") as DropShadowEffect,
             eqSpikeBrush,
             _audioService);
@@ -126,11 +124,6 @@ public partial class MainWindow : Window
         {
             _drawingCanvas.Loaded += (_, _) => _visualizer?.OnCanvasLoaded();
             _drawingCanvas.SizeChanged += (_, _) => _visualizer?.OnCanvasSizeChanged();
-        }
-
-        if (FindName("InnerCircle") is FrameworkElement innerCircle)
-        {
-            innerCircle.SizeChanged += (_, _) => _visualizer?.OnInnerCircleSizeChanged();
         }
 
         // Subscribe to audio service events

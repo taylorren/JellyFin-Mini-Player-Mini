@@ -11,9 +11,8 @@ namespace RoundSoundMimic.Services
 {
     /// <summary>
     /// Owns the purely visual parts of the vinyl record: the radial EQ spikes that
-    /// ring the progress ring, and the "band" (the illuminated arc shape) drawn over
-    /// the inner circle. Keeping this out of the window class separates rendering
-    /// concerns from the window / interaction logic.
+    /// ring the progress ring. Keeping this out of the window class separates
+    /// rendering concerns from the window / interaction logic.
     /// </summary>
     public class VinylVisualizer
     {
@@ -23,8 +22,6 @@ namespace RoundSoundMimic.Services
 
         private Canvas? _eqCanvas;
         private Ellipse? _progressRing;
-        private FrameworkElement? _innerCircle;
-        private Path? _bandPath;
         private DropShadowEffect? _eqGlowEffect;
         private Brush? _eqSpikeBrush;
         private IAudioProcessingService? _audioService;
@@ -33,14 +30,12 @@ namespace RoundSoundMimic.Services
         /// Binds the visualizer to the controls it needs. Call once (let us say, in
         /// the window constructor) before any of the Update/On* methods are invoked.
         /// </summary>
-        public void Bind(Canvas? eqCanvas, Ellipse? progressRing, FrameworkElement? innerCircle,
-                         Path? bandPath, DropShadowEffect? eqGlowEffect, Brush? eqSpikeBrush,
+        public void Bind(Canvas? eqCanvas, Ellipse? progressRing,
+                         DropShadowEffect? eqGlowEffect, Brush? eqSpikeBrush,
                          IAudioProcessingService? audioService)
         {
             _eqCanvas = eqCanvas;
             _progressRing = progressRing;
-            _innerCircle = innerCircle;
-            _bandPath = bandPath;
             _eqGlowEffect = eqGlowEffect;
             _eqSpikeBrush = eqSpikeBrush;
             _audioService = audioService;
@@ -49,19 +44,12 @@ namespace RoundSoundMimic.Services
         public void OnCanvasLoaded()
         {
             InitializeEqSpikes();
-            UpdateBandGeometry();
             UpdateEqGeometry();
         }
 
         public void OnCanvasSizeChanged()
         {
-            UpdateBandGeometry();
             UpdateEqGeometry();
-        }
-
-        public void OnInnerCircleSizeChanged()
-        {
-            UpdateBandGeometry();
         }
 
         public void OnEqValuesUpdated()
@@ -200,58 +188,6 @@ namespace RoundSoundMimic.Services
                 var gg = (byte)(138 + (193 - 138) * avgIntensity);
                 var gb = (byte)(42 + (102 - 42) * avgIntensity);
                 _eqGlowEffect.Color = Color.FromRgb(gr, gg, gb);
-            }
-        }
-
-        private void UpdateBandGeometry()
-        {
-            if (_bandPath is null || _innerCircle is null)
-            {
-                return;
-            }
-
-            var innerLeft = Canvas.GetLeft(_innerCircle);
-            var innerTop = Canvas.GetTop(_innerCircle);
-            if (double.IsNaN(innerLeft))
-            {
-                innerLeft = 0;
-            }
-
-            if (double.IsNaN(innerTop))
-            {
-                innerTop = 0;
-            }
-
-            var innerWidth = _innerCircle.ActualWidth > 0 ? _innerCircle.ActualWidth : _innerCircle.Width;
-            var innerHeight = _innerCircle.ActualHeight > 0 ? _innerCircle.ActualHeight : _innerCircle.Height;
-            if (innerWidth <= 0 || innerHeight <= 0)
-            {
-                return;
-            }
-
-            const double widthPaddingRatio = 12.0 / 520.0;
-            const double heightRatio = 140.0 / 520.0;
-
-            var rectWidth = Math.Max(0, innerWidth * (1.0 - widthPaddingRatio));
-            var rectHeight = Math.Max(0, innerHeight * heightRatio);
-
-            var rectX = innerLeft + (innerWidth - rectWidth) / 2.0;
-            var rectY = innerTop + (innerHeight - rectHeight) / 2.0;
-            var rectRadius = rectHeight / 2.0;
-
-            var rectGeom = new RectangleGeometry(new Rect(rectX, rectY, rectWidth, rectHeight), rectRadius, rectRadius);
-
-            var centerX = innerLeft + innerWidth / 2.0;
-            var centerY = innerTop + innerHeight / 2.0;
-            var ellipseGeom = new EllipseGeometry(new Point(centerX, centerY), innerWidth / 2.0, innerHeight / 2.0);
-
-            // Only update if the geometry has changed significantly to reduce rendering overhead
-            var newGeometry = Geometry.Combine(rectGeom, ellipseGeom, GeometryCombineMode.Intersect, null);
-
-            // Check if the new geometry is different from the current one before updating
-            if (_bandPath.Data == null || !_bandPath.Data.Equals(newGeometry))
-            {
-                _bandPath.Data = newGeometry;
             }
         }
     }

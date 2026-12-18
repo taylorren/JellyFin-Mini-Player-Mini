@@ -92,6 +92,18 @@ already**; obsolete ideas (seek slider, tray menu, session picker) were removed.
   interpolated position on a 120 ms timer, which is what makes a seek (either
   direction) land on the right line immediately. Pauses freeze the anchor. The timer
   only runs while the pane is open and the sheet is actually synced.
+- The capsule-shaped dark "band" behind the track info was replaced by a whole-disc
+  radial scrim (`DiscScrim`, `DiscScrimBrush` in `MainWindow.xaml`): it sits above
+  the artwork (so it darkens the cover instead of only bleeding through its 0.75
+  opacity), is strongest in the centre where the text stack lives and fades to
+  transparent at the rim so the spinning cover stays visible at the edge. The
+  band-geometry code in `VinylVisualizer` (`UpdateBandGeometry`,
+  `OnInnerCircleSizeChanged`) was removed with it, and the 32px vinyl centre hole
+  (which used to sit behind the format text as a stray black dot) was dropped.
+  The disc was also grown to meet the progress ring (`InnerCircle` 520→582 at
+  29,29; vinyl grid and scrim 506→568 at 36,36), closing the ~31px transparent
+  annulus that used to show the desktop between the ring's inner stroke edge
+  (radius 291) and the record.
 - Unsynced `.lrc` sheets are rendered without highlighting (a flat text lyric),
   rather than faking timing that the server did not supply. Empty `.lrc` lines are
   drawn as a note, keeping the spacing of instrumental gaps.
