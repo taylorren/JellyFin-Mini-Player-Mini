@@ -35,7 +35,8 @@ already**; obsolete ideas (seek slider, tray menu, session picker) were removed.
   `PlayState.NowPlayingQueue` and the session-root queue used by Jellyfin Media
   Player.
 - Transport tooltips on Prev, Play/Pause, Next, Favorite, and Queue.
-- Keyboard shortcuts: Space = play/pause, Left = previous, Right = next,
+- Keyboard shortcuts: Space = play/pause, Left/Right = seek -/+10 s,
+  Up/Down = output volume +/-5 %, PgUp/PgDn = previous/next track,
   F = favorite, L = toggle the lyrics pane. Ignored while the config/queue popup
   or a text box has focus; Escape closes the queue popup.
 - Transcoding badge: reads `TranscodingInfo.TranscodeReasons` from the active

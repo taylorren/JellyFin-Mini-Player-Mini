@@ -539,10 +539,26 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
             case Key.Left:
-                _viewModel.PrevExecute();
+                _viewModel.SeekRelativeExecute(-10);
                 e.Handled = true;
                 break;
             case Key.Right:
+                _viewModel.SeekRelativeExecute(10);
+                e.Handled = true;
+                break;
+            case Key.Up:
+                _viewModel.AdjustVolumeExecute(5);
+                e.Handled = true;
+                break;
+            case Key.Down:
+                _viewModel.AdjustVolumeExecute(-5);
+                e.Handled = true;
+                break;
+            case Key.PageUp:
+                _viewModel.PrevExecute();
+                e.Handled = true;
+                break;
+            case Key.PageDown:
                 _viewModel.NextExecute();
                 e.Handled = true;
                 break;

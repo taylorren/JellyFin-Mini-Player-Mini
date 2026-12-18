@@ -594,6 +594,43 @@ public class MainViewModel : INotifyPropertyChanged
         await RefreshAfterCommandAsync(expectPlayStateChange: false);
     }
 
+    /// <summary>
+    /// Skips by a signed number of seconds (Left/Right hotkeys).
+    /// Applies the jump to the UI immediately and skips the scrub debounce, since a
+    /// key press is a discrete command rather than a continuous drag.
+    /// </summary>
+    public async void SeekRelativeExecute(double seconds)
+    {
+        if (_currentRunTimeTicks <= 0)
+        {
+            return;
+        }
+
+        var target = _currentPositionTicks + (long)(seconds * TimeSpan.TicksPerSecond);
+        var percent = Math.Clamp(target / (double)_currentRunTimeTicks * 100.0, 0, 100);
+
+        _isUpdatingSeek = true;
+        SeekPercent = percent;
+        _isUpdatingSeek = false;
+
+        await DoSeekAsync(percent);
+    }
+
+    /// <summary>
+    /// Nudges the local output volume by a signed percentage (Up/Down hotkeys).
+    /// Adjusting up while muted unmutes, matching the slider behaviour.
+    /// </summary>
+    public void AdjustVolumeExecute(int delta)
+    {
+        if (delta > 0 && _isMuted)
+        {
+            IsMuted = false;
+        }
+
+        Volume = Math.Clamp(Volume + delta, 0, 100);
+        StatusText = $"Volume: {Volume}%";
+    }
+
     public void MuteExecute()
     {
         _lastManualVolumeChangeUtc = DateTime.UtcNow;
