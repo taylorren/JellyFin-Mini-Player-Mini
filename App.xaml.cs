@@ -19,6 +19,7 @@ public partial class App : Application
         services.AddSingleton<IJellyfinService, JellyfinService>();
         services.AddSingleton<IAudioProcessingService, AudioProcessingService>();
         services.AddSingleton<ITrayIconService, TrayIconService>();
+        services.AddSingleton<ISystemVolumeService, SystemVolumeService>();
         services.AddTransient<MainViewModel>();
         services.AddTransient<MainWindow>();  // Register MainWindow
         
