@@ -1,4 +1,4 @@
-<Window x:Class="RoundSoundMimic.MainWindow"
+﻿<Window x:Class="RoundSoundMimic.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -816,42 +816,55 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <ScrollViewer x:Name="LyricsScrollViewer"
-                              Grid.Row="1"
-                              Background="Transparent"
-                              VerticalScrollBarVisibility="Hidden"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Focusable="False">
-                    <ItemsControl x:Name="LyricsItemsControl"
-                                  ItemsSource="{Binding LyricsLines}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding Text}"
-                                           TextWrapping="Wrap"
-                                           TextAlignment="Center"
-                                           FontSize="14"
-                                           LineHeight="20"
-                                           Margin="2,5">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
-                                            <Setter Property="Opacity" Value="0.55" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsPast}" Value="True">
-                                                    <Setter Property="Opacity" Value="0.32" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-                                                    <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
-                                                    <Setter Property="Opacity" Value="1" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                <!-- Three lines only: the one just sung, the one being sung, the one
+                     coming. A fixed height per slot keeps the block from jumping when a
+                     line wraps, and the large current line is what makes the pane
+                     readable from across the room. -->
+                <Grid x:Name="LyricsThreeLines"
+                      Grid.Row="1"
+                      VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="60" />
+                        <RowDefinition Height="150" />
+                        <RowDefinition Height="60" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0"
+                               Text="{Binding PreviousLyricText}"
+                               FontSize="15"
+                               LineHeight="22"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Bottom"
+                               Foreground="{StaticResource SecondaryTextBrush}"
+                               Opacity="0.4"
+                               Margin="2,0" />
+
+                    <TextBlock Grid.Row="1"
+                               Text="{Binding CurrentLyricText}"
+                               FontSize="23"
+                               FontWeight="SemiBold"
+                               LineHeight="31"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               Margin="2,0" />
+
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding NextLyricText}"
+                               FontSize="15"
+                               LineHeight="22"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Top"
+                               Foreground="{StaticResource SecondaryTextBrush}"
+                               Opacity="0.4"
+                               Margin="2,0" />
+                </Grid>
 
                 <TextBlock Grid.Row="2"
                            Text="{Binding LyricsStatusText}"

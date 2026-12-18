@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -91,8 +91,9 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly Dictionary<string, LyricSet?> _lyricsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Diagnostics.Stopwatch _lyricsClock = System.Diagnostics.Stopwatch.StartNew();
     private DispatcherTimer? _lyricsTimer;
-    private List<LyricLineUi> _lyricLines = new();
-    private IReadOnlyList<LyricLineUi> _lyricsLines = Array.Empty<LyricLineUi>();
+    private string _lyricPrevious = string.Empty;
+    private string _lyricCurrent = string.Empty;
+    private string _lyricNext = string.Empty;
     private LyricSet? _lyrics;
     private string? _lyricsItemId;
     private int _lyricsGeneration;
@@ -305,15 +306,25 @@ public class MainViewModel : INotifyPropertyChanged
         set => SetProperty(ref _queueStatusText, value);
     }
 
-    /// <summary>Lyric lines for the current track, one entry per .lrc line.</summary>
-    public IReadOnlyList<LyricLineUi> LyricsLines
+    /// <summary>The line before the highlighted one, dimmed above it.</summary>
+    public string PreviousLyricText
     {
-        get => _lyricsLines;
-        private set
-        {
-            _lyricsLines = value;
-            OnPropertyChanged();
-        }
+        get => _lyricPrevious;
+        private set => SetProperty(ref _lyricPrevious, value);
+    }
+
+    /// <summary>The line being sung right now, drawn large.</summary>
+    public string CurrentLyricText
+    {
+        get => _lyricCurrent;
+        private set => SetProperty(ref _lyricCurrent, value);
+    }
+
+    /// <summary>The line after the highlighted one, dimmed below it.</summary>
+    public string NextLyricText
+    {
+        get => _lyricNext;
+        private set => SetProperty(ref _lyricNext, value);
     }
 
     /// <summary>True only when the current track actually has lyrics.</summary>
@@ -332,8 +343,6 @@ public class MainViewModel : INotifyPropertyChanged
         get => _lyricsStatusText;
         private set => SetProperty(ref _lyricsStatusText, value);
     }
-
-    public int CurrentLyricIndex => _lyricsCurrentIndex;
 
     public string LyricsMenuText => _lyricsAvailability switch
     {
@@ -1741,8 +1750,7 @@ public class MainViewModel : INotifyPropertyChanged
         var generation = ++_lyricsGeneration;
         _lyrics = null;
         _lyricsCurrentIndex = -1;
-        _lyricLines = new List<LyricLineUi>();
-        LyricsLines = _lyricLines;
+        SetLyricLines(string.Empty, string.Empty, string.Empty);
 
         if (_lyricsCache.TryGetValue(itemId, out var cached))
         {
@@ -1813,8 +1821,7 @@ public class MainViewModel : INotifyPropertyChanged
             _lyrics = null;
             _lyricsAvailability = LyricsAvailability.Unavailable;
             _lyricsCurrentIndex = -1;
-            _lyricLines = new List<LyricLineUi>();
-            LyricsLines = _lyricLines;
+            SetLyricLines(string.Empty, string.Empty, string.Empty);
             LyricsStatusText = "No lyrics for this track";
         }
         else
@@ -1822,8 +1829,7 @@ public class MainViewModel : INotifyPropertyChanged
             _lyrics = set;
             _lyricsAvailability = LyricsAvailability.Available;
             _lyricsCurrentIndex = -1;
-            _lyricLines = set.Lines.Select(line => new LyricLineUi(line.Text)).ToList();
-            LyricsLines = _lyricLines;
+            SetLyricLines(string.Empty, string.Empty, string.Empty);
             LyricsStatusText = set.IsSynced ? string.Empty : "Lyrics are not time-synced";
             // Start the clock from the position last reported for this track instead
             // of letting the time since the previous anchor leak into the new sheet.
@@ -1842,8 +1848,7 @@ public class MainViewModel : INotifyPropertyChanged
         _lyricsGeneration++;
         _lyricsCurrentIndex = -1;
         _lyricsAvailability = LyricsAvailability.Unavailable;
-        _lyricLines = new List<LyricLineUi>();
-        LyricsLines = _lyricLines;
+        SetLyricLines(string.Empty, string.Empty, string.Empty);
         LyricsStatusText = string.Empty;
         PublishLyricsState();
     }
@@ -1916,25 +1921,27 @@ public class MainViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Recomputes the highlighted line from the interpolated position. The index is
-    /// derived from scratch every time ("last line whose Start is at or before the
+    /// Recomputes the three displayed lines from the interpolated position. The index
+    /// is derived from scratch every time ("last line whose Start is at or before the
     /// position") instead of advancing monotonically, so a backward seek lands on the
     /// right line immediately.
     /// </summary>
     private void UpdateLyricsHighlight(bool force = false)
     {
-        if (_lyrics is null || !_lyrics.IsSynced)
+        if (_lyrics is null)
         {
-            if (force && _lyricsCurrentIndex != -1)
-            {
-                _lyricsCurrentIndex = -1;
-                foreach (var line in _lyricLines)
-                {
-                    line.IsCurrent = false;
-                    line.IsPast = false;
-                }
+            return;
+        }
 
-                OnPropertyChanged(nameof(CurrentLyricIndex));
+        var lines = _lyrics.Lines;
+
+        // A plain text lyric has no timing to advance by, so it keeps showing the
+        // opening lines while the pane says it is not time-synced.
+        if (!_lyrics.IsSynced)
+        {
+            if (force)
+            {
+                SetLyricLines(string.Empty, LyricTextAt(lines, 0), LyricTextAt(lines, 1));
             }
 
             return;
@@ -1942,12 +1949,11 @@ public class MainViewModel : INotifyPropertyChanged
 
         var position = GetLyricsPositionTicks();
         var index = -1;
-        var lines = _lyrics.Lines;
         for (var i = 0; i < lines.Count; i++)
         {
             // A synced sheet can still contain untimed lines (markers, blank
-            // separators). They must not be treated as starting at 0:1, otherwise
-            // the last such line would become the highlight for the whole song.
+            // separators). They must not be treated as starting at time zero,
+            // otherwise the last such line would win for the whole song.
             if (lines[i].Start is not long start)
             {
                 continue;
@@ -1967,13 +1973,33 @@ public class MainViewModel : INotifyPropertyChanged
         }
 
         _lyricsCurrentIndex = index;
-        for (var i = 0; i < _lyricLines.Count; i++)
+        SetLyricLines(
+            index > 0 ? LyricTextAt(lines, index - 1) : string.Empty,
+            index >= 0 ? LyricTextAt(lines, index) : "♪",
+            LyricTextAt(lines, index + 1));
+    }
+
+    /// <summary>
+    /// An .lrc marks instrumental gaps with an empty line, and those carry a start
+    /// time like any other. Rendering them as a note keeps the "something is playing,
+    /// nothing is sung" meaning instead of blanking the pane mid-song.
+    /// </summary>
+    private static string LyricTextAt(IReadOnlyList<JellyfinLyricLine> lines, int index)
+    {
+        if (index < 0 || index >= lines.Count)
         {
-            _lyricLines[i].IsCurrent = i == index;
-            _lyricLines[i].IsPast = index >= 0 && i < index;
+            return string.Empty;
         }
 
-        OnPropertyChanged(nameof(CurrentLyricIndex));
+        var text = lines[index].Text;
+        return string.IsNullOrWhiteSpace(text) ? "♪" : text.Trim();
+    }
+
+    private void SetLyricLines(string previous, string current, string next)
+    {
+        PreviousLyricText = previous;
+        CurrentLyricText = current;
+        NextLyricText = next;
     }
 
     private void UpdateLyricsTimer()
@@ -2074,58 +2100,6 @@ public sealed class LyricSet
 
     /// <summary>False for a plain text lyric, where highlighting would be guesswork.</summary>
     public bool IsSynced { get; }
-}
-
-/// <summary>
-/// One lyric line as bound to the pane. Empty lines in an .lrc mark instrumental
-/// gaps, so they are rendered as a note instead of collapsing the spacing.
-/// </summary>
-public sealed class LyricLineUi : INotifyPropertyChanged
-{
-    private bool _isCurrent;
-    private bool _isPast;
-
-    public LyricLineUi(string? text)
-    {
-        Text = string.IsNullOrWhiteSpace(text) ? "♪" : text;
-        IsInstrumental = string.IsNullOrWhiteSpace(text);
-    }
-
-    public string Text { get; }
-
-    public bool IsInstrumental { get; }
-
-    public bool IsCurrent
-    {
-        get => _isCurrent;
-        set
-        {
-            if (_isCurrent == value)
-            {
-                return;
-            }
-
-            _isCurrent = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCurrent)));
-        }
-    }
-
-    public bool IsPast
-    {
-        get => _isPast;
-        set
-        {
-            if (_isPast == value)
-            {
-                return;
-            }
-
-            _isPast = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPast)));
-        }
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public class RelayCommand : ICommand

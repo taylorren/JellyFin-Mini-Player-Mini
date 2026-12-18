@@ -265,13 +265,13 @@ public partial class MainWindow : Window
 
         if (open)
         {
+            LyricsPane.BeginAnimation(OpacityProperty, null);
             LyricsPane.Visibility = Visibility.Visible;
             LyricsPaneColumn.Width = new GridLength(LyricsPaneWidth);
             Width = PlayerWidth + LyricsPaneWidth;
             ClampLyricsPaneToWorkArea();
             LyricsPane.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(
                 0, 1, TimeSpan.FromMilliseconds(160)));
-            Dispatcher.BeginInvoke(new Action(ScrollLyricsToCurrent), DispatcherPriority.Loaded);
         }
         else
         {
@@ -310,40 +310,27 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Centers the highlighted lyric line. Mirrors the queue popup's behaviour so a
-    /// long lyric sheet does not leave the current line below the fold.
+    /// Fades the new line in when the highlight moves. A hard cut every few seconds
+    /// reads as a glitch; a short fade reads as the lyric arriving with the music.
     /// </summary>
-    private void ScrollLyricsToCurrent()
+    private void FadeInLyricLine()
     {
-        if (!_lyricsPaneVisible || _viewModel is null || LyricsItemsControl is null || LyricsScrollViewer is null)
+        if (!_lyricsPaneVisible)
         {
             return;
         }
 
-        var index = _viewModel.CurrentLyricIndex;
-        if (index < 0)
-        {
-            return;
-        }
-
-        if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement container)
-        {
-            return;
-        }
-
-        try
-        {
-            LyricsItemsControl.UpdateLayout();
-            var position = container.TransformToAncestor(LyricsScrollViewer).Transform(new Point(0, 0));
-            var centered = LyricsScrollViewer.VerticalOffset + position.Y -
-                           (LyricsScrollViewer.ViewportHeight - container.ActualHeight) / 2;
-            LyricsScrollViewer.ScrollToVerticalOffset(
-                Math.Clamp(centered, 0, LyricsScrollViewer.ScrollableHeight));
-        }
-        catch
-        {
-            container.BringIntoView();
-        }
+        LyricsThreeLines.BeginAnimation(OpacityProperty, null);
+        LyricsThreeLines.Opacity = 1;
+        LyricsThreeLines.BeginAnimation(
+            OpacityProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(190))
+            {
+                EasingFunction = new System.Windows.Media.Animation.QuadraticEase
+                {
+                    EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+                }
+            });
     }
 
     private void QueuePopup_OnOpened(object? sender, EventArgs e)
@@ -435,9 +422,9 @@ public partial class MainWindow : Window
         {
             ApplyLyricsPaneState();
         }
-        else if (e.PropertyName == nameof(MainViewModel.CurrentLyricIndex))
+        else if (e.PropertyName == nameof(MainViewModel.CurrentLyricText))
         {
-            Dispatcher.BeginInvoke(new Action(ScrollLyricsToCurrent), DispatcherPriority.Loaded);
+            FadeInLyricLine();
         }
     }
 
