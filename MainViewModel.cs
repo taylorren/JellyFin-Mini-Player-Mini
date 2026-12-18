@@ -634,7 +634,7 @@ public class MainViewModel : ObservableObject
                 TitleText = "(no active playback)";
                 HasPlayback = false;
                 IsPaused = false;
-                _trayBalloons.CancelPending();
+                _trayBalloons.Reset();
                 ArtistText = string.Empty;
                 AlbumText = string.Empty;
                 AlbumArtSource = null;
@@ -702,21 +702,19 @@ public class MainViewModel : ObservableObject
                 : _jellyfinService.FetchItemWithUserDataAsync(config, nowPlaying.Id);
             await Task.WhenAll(artworkTask, userDataTask).ConfigureAwait(true);
 
+            JellyfinUserData? userData = null;
             if (userDataTask is Task<JellyfinNowPlayingItem?> completedUserData)
             {
                 var itemWithData = await completedUserData.ConfigureAwait(true);
-                if (itemWithData?.UserData is JellyfinUserData userData)
-                {
-                    if (userData.PlayCount is int playCount)
-                    {
-                        PlayCountText = $"Played {playCount} time{(playCount == 1 ? "" : "s")}";
-                    }
-                    else
-                    {
-                        PlayCountText = "";
-                    }
-                    IsFavorite = userData.IsFavorite ?? false;
-                }
+                userData = itemWithData?.UserData;
+            }
+
+            if (userData is not null)
+            {
+                PlayCountText = userData.PlayCount is int playCount
+                    ? $"Played {playCount} time{(playCount == 1 ? "" : "s")}"
+                    : "";
+                IsFavorite = userData.IsFavorite ?? false;
             }
             else
             {
@@ -772,11 +770,12 @@ public class MainViewModel : ObservableObject
 
         try
         {
+            using var stream = new System.IO.MemoryStream(bytes);
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.DecodePixelWidth = 600;
-            image.StreamSource = new System.IO.MemoryStream(bytes);
+            image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
             AlbumArtSource = image;
@@ -806,12 +805,11 @@ public class MainViewModel : ObservableObject
         UpdateProgressToolTip();
         var clamped = Math.Clamp(Progress, 0, 1);
 
-        // Total length of the ellipse stroke path is 2 * PI * radius
-        // For a 600x600 ellipse, the center of the 18-unit stroke is at radius 300
-        // Circumference = 2 * PI * 300 = 1884.955
-        // StrokeDashArray values are relative to StrokeThickness (18)
-        // Full circle in dash units = 1884.955 / 18 = 104.72
-        const double totalDashUnits = 104.719755;
+        // Total length of the ellipse stroke path is 2 * PI * radius.
+        // For a 600x600 ellipse with StrokeThickness=18, WPF insets the stroke so
+        // the centerline radius is (600 - 18) / 2 = 291 (circumference ≈ 1828.407).
+        // StrokeDashArray values are relative to StrokeThickness (18).
+        const double totalDashUnits = 2.0 * Math.PI * 291.0 / 18.0;
 
         var filledUnits = clamped * totalDashUnits;
         var emptyUnits = totalDashUnits - filledUnits;

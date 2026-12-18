@@ -29,7 +29,7 @@
   - `IAudioProcessingService.EqValuesUpdated` is non-nullable (`Action<double[]>`), whereas `AudioProcessingService.EqValuesUpdated` is nullable (`Action<double[]>?`).
 - **Suggested fix:** Synchronize capture lifecycle with a lock and use local capture/format snapshots inside `OnAudioDataAvailable`; handle 16/24/32-bit PCM explicitly based on `bitsPerSample`; align event nullability.
 
-### 1.4 `MainWindow` event subscription & timer cleanup on close
+### 1.4 `MainWindow` event subscription & timer cleanup on close ✅ Fixed
 - **Where:** [MainWindow.xaml.cs](MainWindow.xaml.cs#L130-L183)
 - **Details:**
   - `MainWindow` subscribes to singleton `_audioService.EqValuesUpdated += OnEqValuesUpdated;` and starts `_eqTimer`, but `OnClosed` never unsubscribes `EqValuesUpdated` and never stops `_eqTimer`.
@@ -40,19 +40,19 @@
 
 ## 2. Functional & UI Bugs
 
-### 2.1 Progress ring reaches 100% ~3% early
-- **Where:** [MainWindow.xaml](MainWindow.xaml#L196-L200), [MainViewModel.cs](MainViewModel.cs#L1058-L1075)
-- **Details:** `ProgressRing` is `600×600` with `StrokeThickness="18"`. Because WPF `Ellipse` strokes are inset, the stroke centerline radius is `(600 - 18) / 2 = 291`, not `300`. `UpdateProgressRing()` uses `totalDashUnits = 104.719755` (`2 * π * 300 / 18`) instead of `101.578` (`2 * π * 291 / 18`), causing the progress arc to close completely around 97% of the track.
+### 2.1 Progress ring reaches 100% ~3% early ✅ Fixed
+- **Where:** [MainWindow.xaml](MainWindow.xaml#L196-L200), [MainViewModel.cs](MainViewModel.cs#L804-L820)
+- **Details:** `ProgressRing` is `600×600` with `StrokeThickness="18"`. Because WPF `Ellipse` strokes are inset, the stroke centerline radius is `(600 - 18) / 2 = 291`, not `300`. `UpdateProgressRing()` used `totalDashUnits = 104.719755` (`2 * π * 300 / 18`) instead of `2 * π * 291 / 18`, causing the progress arc to close completely around 97% of the track.
 - **Suggested fix:** Change `totalDashUnits` to `2.0 * Math.PI * 291.0 / 18.0` (`~101.57816`).
 
-### 2.2 Stale `PlayCountText` and `IsFavorite` when user-data fetch fails or returns null
-- **Where:** [MainViewModel.cs](MainViewModel.cs#L924-L944)
-- **Details:** If `nowPlaying.Id` is non-empty but `FetchItemWithUserDataAsync` returns `null` or `itemWithData.UserData` is `null`, the previous track's `PlayCountText` and `IsFavorite` remain displayed.
+### 2.2 Stale `PlayCountText` and `IsFavorite` when user-data fetch fails or returns null ✅ Fixed
+- **Where:** [MainViewModel.cs](MainViewModel.cs#L700-L725)
+- **Details:** If `nowPlaying.Id` is non-empty but `FetchItemWithUserDataAsync` returns `null` or `itemWithData.UserData` is `null`, the previous track's `PlayCountText` and `IsFavorite` remained displayed.
 - **Suggested fix:** Reset `PlayCountText = string.Empty` and `IsFavorite = false` whenever `itemWithData?.UserData` is null.
 
-### 2.3 Tray balloon suppresses re-playing the same track after idle
-- **Where:** [MainViewModel.cs](MainViewModel.cs#L841-L870), [MainViewModel.cs](MainViewModel.cs#L1125-L1131)
-- **Details:** When playback stops and the UI transitions to idle, `_lastNotifiedTrackKey` is not cleared. Re-playing the same track later suppresses the tray notification.
+### 2.3 Tray balloon suppresses re-playing the same track after idle ✅ Fixed
+- **Where:** [MainViewModel.cs](MainViewModel.cs#L634-L659), [TrayBalloonScheduler.cs](TrayBalloonScheduler.cs)
+- **Details:** When playback stopped and the UI transitioned to idle, `_lastNotifiedTrackKey` was not cleared. Re-playing the same track later suppressed the tray notification.
 - **Suggested fix:** Reset `_lastNotifiedTrackKey = null` when resetting to idle.
 
 ### 2.4 Unescaped URL segments & unvalidated `Authorization` header
@@ -71,7 +71,7 @@
   - Send volume/mute commands through `IJellyfinService` against the active session (check `jellyfin-openapi-stable.json` for the session general command endpoints and payload schema), and remove `NAudio.CoreAudioApi` (`MMDeviceEnumerator`) volume manipulation from `MainViewModel`.
 
 ### 2.6 Minor resource & UI gating items
-- **Undisposed `MemoryStream`:** [MainViewModel.cs](MainViewModel.cs#L1012) creates `new MemoryStream(bytes)` in `LoadAlbumArtAsync` without `using` (safe to dispose right after `image.EndInit()` because `BitmapCacheOption.OnLoad` is set).
+- **Undisposed `MemoryStream` (✅ Fixed):** [MainViewModel.cs](MainViewModel.cs#L775-L780) now wraps `new MemoryStream(bytes)` in `using` inside `LoadAlbumArtAsync`.
 - **Per-frame brush allocations:** [Services/VinylVisualizer.cs](Services/VinylVisualizer.cs#L173-L176) allocates an unfrozen `new SolidColorBrush(...)` per spike whenever `scb.Color.G != g`. Mutating an existing unfrozen brush's `.Color` property (or indexing a small pre-frozen palette) avoids frame-by-frame allocations.
 - **Button gating mismatch:** [MainWindow.xaml](MainWindow.xaml#L423) binds `IsPlayPauseEnabled` to `FavoriteButton`, leaving `PlayPauseButton`, `PrevButton`, and `NextButton` un-gated during in-flight fetches.
 
@@ -79,10 +79,9 @@
 
 ## 3. Architecture, Dead Code & Repo Hygiene
 
-- **Split up `MainViewModel.cs` (2,162 lines):** Currently mixes Jellyfin polling/sync, queue management, lyrics fetching/timing, Windows COM volume control, tray balloon throttling, UI namespace imports (`System.Windows.Shapes`, `Controls`, `Media.Effects`, `Data`), and helper types (`RelayCommand`, `RelayCommand<T>`, `QueueEntry`, `LyricsAvailability`, `LyricSet`). Extracting dedicated controllers/services (`LyricsController`, `QueueController`) and moving helper types to their own files will simplify maintenance and testing.
+- **Split up `MainViewModel.cs` (✅ Done — 2,162 → 1,092 lines):** Extracted [ObservableObject.cs](ObservableObject.cs), [RelayCommand.cs](RelayCommand.cs), [LyricsController.cs](LyricsController.cs), [QueueController.cs](QueueController.cs), [TrayBalloonScheduler.cs](TrayBalloonScheduler.cs), and [Services/SystemVolumeService.cs](Services/SystemVolumeService.cs).
 - **Remove dead / leftover code:**
-  - `SeekPercent`, `SeekToolTip`, `_seekPercent`, `_isUpdatingSeek`, `_seekRequestGeneration`, and `DebouncedSeekAsync` in [MainViewModel.cs](MainViewModel.cs#L193-L220) (leftover from the removed seek slider; `SeekRelativeExecute` → `DoSeekAsync` is still used by Left/Right keys).
-  - Empty `OpenConfigExecute` and `CloseConfigExecute` stubs in [MainViewModel.cs](MainViewModel.cs#L697-L751).
+  - `SeekPercent`, `SeekToolTip`, `_seekPercent`, `_isUpdatingSeek`, `_seekRequestGeneration`, `DebouncedSeekAsync`, and empty `OpenConfigExecute`/`CloseConfigExecute` stubs in `MainViewModel.cs` (✅ Removed).
   - Unused `private AppConfig _config = new();` in [MainWindow.xaml.cs](MainWindow.xaml.cs#L37).
 - **Cap/rotate diagnostic log:** [StartupLogger.cs](StartupLogger.cs#L7-L15) appends indefinitely to `%TEMP%\RoundSoundMimic_startup_debug.log` with no size cap or rotation.
 - **Repository & project config cleanup:**

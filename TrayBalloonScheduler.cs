@@ -61,6 +61,16 @@ public sealed class TrayBalloonScheduler
         _balloonTimer?.Stop();
     }
 
+    /// <summary>
+    /// Clears any pending notification and forgets the last announced track so
+    /// replaying the same track after an idle period raises a new balloon.
+    /// </summary>
+    public void Reset()
+    {
+        CancelPending();
+        _lastNotifiedTrackKey = null;
+    }
+
     public void Stop()
     {
         _balloonTimer?.Stop();

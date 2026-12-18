@@ -144,6 +144,12 @@ public partial class MainWindow : Window
     private void OnEqValuesUpdated(double[] eqValues)
     {
         // Update the equalizer visualization on the UI thread
+        if (Dispatcher.CheckAccess())
+        {
+            _visualizer?.OnEqValuesUpdated();
+            return;
+        }
+
         Dispatcher.Invoke(() =>
         {
             _visualizer?.OnEqValuesUpdated();
@@ -171,7 +177,12 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _trayService?.Dispose();
-        _audioService?.StopCapture();
+        if (_audioService is not null)
+        {
+            _audioService.EqValuesUpdated -= OnEqValuesUpdated;
+            _audioService.StopCapture();
+        }
+        _eqTimer?.Stop();
         _vinylTimer?.Stop();
         if (_viewModel is not null)
         {
