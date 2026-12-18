@@ -363,5 +363,51 @@ namespace RoundSoundMimic.Services
             using var response = await Http.SendAsync(request).ConfigureAwait(false);
             return response.IsSuccessStatusCode;
         }
+
+        /// <summary>
+        /// Fetches the lyric sheet for an item. Lyrics live next to the audio file on
+        /// the server (.lrc), so the server's own parser is the source of truth and no
+        /// local file or LRC parsing is needed here. A 404 simply means the track has
+        /// no lyric file, which is not an error.
+        /// </summary>
+        public async Task<JellyfinLyricDto?> GetLyricsAsync(AppConfig config, string itemId)
+        {
+            if (string.IsNullOrWhiteSpace(config.ServerUrl) ||
+                string.IsNullOrWhiteSpace(config.ApiKey) ||
+                string.IsNullOrWhiteSpace(itemId))
+            {
+                return null;
+            }
+
+            var baseUrl = config.ServerUrl.Trim().TrimEnd('/');
+            var url = $"{baseUrl}/Audio/{Uri.EscapeDataString(itemId)}/Lyrics";
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Add("Authorization", BuildAuthorizationHeader(config));
+
+                using var response = await Http.SendAsync(request).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return null;
+                }
+
+                var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                var dto = JsonSerializer.Deserialize<JellyfinLyricDto>(json, new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
+
+                // An empty lyric list is indistinguishable from "no lyrics" for the
+                // caller, so normalise it here instead of in the view model.
+                return dto?.Lyrics is { Count: > 0 } ? dto : null;
+            }
+            catch
+            {
+                // A lyric fetch must never disturb playback state.
+                return null;
+            }
+        }
     }
 }

@@ -158,7 +158,13 @@
     </Window.Resources>
 
 
-    <Grid Margin="24" Background="Transparent">
+    <Grid Background="Transparent">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="720" />
+            <ColumnDefinition x:Name="LyricsPaneColumn" Width="0" />
+        </Grid.ColumnDefinitions>
+
+        <Grid Grid.Column="0" Margin="24" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -537,6 +543,51 @@
                 </Grid>
         </Border>
 
+        <!-- Lyrics pane tab. Sits on the outer edge of the ring and straddles it,
+             which is where the pane will appear from. An overlay pinned to the edge,
+             so showing or hiding it never reflows the transport row. -->
+        <Button x:Name="LyricsTabButton"
+                Grid.Row="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Width="18"
+                Height="64"
+                Margin="0,0,20,0"
+                Cursor="Hand"
+                Focusable="False"
+                Click="LyricsTabButton_OnClick"
+                ToolTip="{Binding LyricsTabToolTip}">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="LyricsTabBorder"
+                            Background="#CC1F1F1F"
+                            BorderBrush="#33FFFFFF"
+                            BorderThickness="1"
+                            CornerRadius="0,9,9,0"
+                            Opacity="0.55">
+                        <TextBlock x:Name="LyricsTabGlyph"
+                                   Text="&#xE76C;"
+                                   FontFamily="Segoe MDL2 Assets"
+                                   FontSize="11"
+                                   Foreground="#D8D8D8"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="LyricsTabBorder" Property="Opacity" Value="1" />
+                        </Trigger>
+                        <DataTrigger Binding="{Binding HasLyrics}" Value="False">
+                            <Setter TargetName="LyricsTabBorder" Property="Opacity" Value="0.22" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsLyricsPaneOpen}" Value="True">
+                            <Setter TargetName="LyricsTabGlyph" Property="Text" Value="&#xE76B;" />
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
         <Popup x:Name="MenuPopup"
                Placement="MousePoint"
                StaysOpen="False"
@@ -547,6 +598,7 @@
                 </Border.Effect>
                 <StackPanel>
                     <Button x:Name="OpenConfigButton" Style="{StaticResource PopupButtonStyle}" Width="160" Margin="0,0,0,8" Click="OpenConfigButton_OnClick">Open Config</Button>
+                    <Button x:Name="LyricsMenuButton" Style="{StaticResource PopupButtonStyle}" Width="160" Margin="0,0,0,8" Click="LyricsMenuButton_OnClick" Content="{Binding LyricsMenuText}" IsEnabled="{Binding CanToggleLyrics}" />
                     <Button x:Name="MinimizeButton" Style="{StaticResource PopupButtonStyle}" Width="160" Margin="0,0,0,8" Click="MinimizeButton_OnClick">Minimize</Button>
                     <Button x:Name="ExitButton" Style="{StaticResource PopupButtonStyle}" Width="160" Click="ExitButton_OnClick">Exit</Button>
                 </StackPanel>
@@ -731,5 +783,84 @@
                 </StackPanel>
             </Border>
         </Popup>
+        </Grid>
+
+        <!-- Lyrics pane. Lives in its own column so the circle (a fixed 640x640
+             canvas) never moves when the pane opens; only the window grows. -->
+        <Border x:Name="LyricsPane"
+                Grid.Column="1"
+                Margin="12,24,24,24"
+                Background="#D91F1F1F"
+                BorderBrush="#33FFFFFF"
+                BorderThickness="1"
+                CornerRadius="18"
+                Padding="18"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                    <TextBlock Text="{Binding TitleText}"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ArtistText}"
+                               FontSize="11"
+                               Foreground="{StaticResource MutedTextBrush}"
+                               Margin="0,3,0,0"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <ScrollViewer x:Name="LyricsScrollViewer"
+                              Grid.Row="1"
+                              Background="Transparent"
+                              VerticalScrollBarVisibility="Hidden"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <ItemsControl x:Name="LyricsItemsControl"
+                                  ItemsSource="{Binding LyricsLines}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Text}"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           FontSize="14"
+                                           LineHeight="20"
+                                           Margin="2,5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+                                            <Setter Property="Opacity" Value="0.55" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPast}" Value="True">
+                                                    <Setter Property="Opacity" Value="0.32" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+                                                    <Setter Property="Opacity" Value="1" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock Grid.Row="2"
+                           Text="{Binding LyricsStatusText}"
+                           FontSize="11"
+                           Foreground="{StaticResource MutedTextBrush}"
+                           Margin="0,12,0,0"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

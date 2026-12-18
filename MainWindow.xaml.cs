@@ -48,6 +48,12 @@ public partial class MainWindow : Window
     private bool _vinylSpinning;
     private const double VinylDegreesPerSecond = 360.0 / 15.0; // one revolution per 15 s
 
+    // Lyrics pane geometry. The circle keeps its 720px column so opening the pane
+    // extends the window to the right instead of moving the disc.
+    private const double PlayerWidth = 720;
+    private const double LyricsPaneWidth = 360;
+    private bool _lyricsPaneVisible;
+
     // Parameterless constructor for WPF XAML loader
     public MainWindow()
     {
@@ -74,6 +80,10 @@ public partial class MainWindow : Window
         _configPopup = FindName("ConfigPopup") as Popup;
         _menuPopup = FindName("MenuPopup") as Popup;
         _queuePopup = FindName("QueuePopup") as Popup;
+        if (_menuPopup is not null)
+        {
+            _menuPopup.DataContext = _viewModel;
+        }
         if (_queuePopup is not null)
         {
             _queuePopup.DataContext = _viewModel;
@@ -224,6 +234,118 @@ public partial class MainWindow : Window
         _queuePopup.IsOpen = !_queuePopup.IsOpen;
     }
 
+    private void LyricsTabButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.ToggleLyricsPane();
+    }
+
+    private void LyricsMenuButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.ToggleLyricsPane();
+        if (_menuPopup is not null)
+        {
+            _menuPopup.IsOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// Grows or shrinks the window for the lyrics pane. The size change itself is
+    /// instant: animating Width on a window with AllowsTransparency forces a layered
+    /// window recomposition on every frame and hitches. Only the pane content fades in.
+    /// </summary>
+    private void ApplyLyricsPaneState()
+    {
+        var open = _viewModel?.IsLyricsPaneOpen == true;
+        if (open == _lyricsPaneVisible)
+        {
+            return;
+        }
+
+        _lyricsPaneVisible = open;
+
+        if (open)
+        {
+            LyricsPane.Visibility = Visibility.Visible;
+            LyricsPaneColumn.Width = new GridLength(LyricsPaneWidth);
+            Width = PlayerWidth + LyricsPaneWidth;
+            ClampLyricsPaneToWorkArea();
+            LyricsPane.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(
+                0, 1, TimeSpan.FromMilliseconds(160)));
+            Dispatcher.BeginInvoke(new Action(ScrollLyricsToCurrent), DispatcherPriority.Loaded);
+        }
+        else
+        {
+            // Drop any fade still running so a quick close cannot leave a half-faded
+            // pane on screen after the column is gone.
+            LyricsPane.BeginAnimation(OpacityProperty, null);
+            LyricsPane.Visibility = Visibility.Collapsed;
+            LyricsPaneColumn.Width = new GridLength(0);
+            Width = PlayerWidth;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the expanded window inside the current monitor's work area. A mini player
+    /// is usually parked in a corner, so growing it to the right would otherwise put
+    /// the new pane off screen; shifting the window left is the least surprising fix.
+    /// </summary>
+    private void ClampLyricsPaneToWorkArea()
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var screen = Forms.Screen.FromHandle(handle);
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var work = screen.WorkingArea;
+        var left = work.Left / dpi.DpiScaleX;
+        var right = work.Right / dpi.DpiScaleX;
+
+        if (Left + Width > right)
+        {
+            Left = Math.Max(left, right - Width);
+        }
+    }
+
+    /// <summary>
+    /// Centers the highlighted lyric line. Mirrors the queue popup's behaviour so a
+    /// long lyric sheet does not leave the current line below the fold.
+    /// </summary>
+    private void ScrollLyricsToCurrent()
+    {
+        if (!_lyricsPaneVisible || _viewModel is null || LyricsItemsControl is null || LyricsScrollViewer is null)
+        {
+            return;
+        }
+
+        var index = _viewModel.CurrentLyricIndex;
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement container)
+        {
+            return;
+        }
+
+        try
+        {
+            LyricsItemsControl.UpdateLayout();
+            var position = container.TransformToAncestor(LyricsScrollViewer).Transform(new Point(0, 0));
+            var centered = LyricsScrollViewer.VerticalOffset + position.Y -
+                           (LyricsScrollViewer.ViewportHeight - container.ActualHeight) / 2;
+            LyricsScrollViewer.ScrollToVerticalOffset(
+                Math.Clamp(centered, 0, LyricsScrollViewer.ScrollableHeight));
+        }
+        catch
+        {
+            container.BringIntoView();
+        }
+    }
+
     private void QueuePopup_OnOpened(object? sender, EventArgs e)
     {
         if (_viewModel is null)
@@ -308,6 +430,14 @@ public partial class MainWindow : Window
             // The binding has not necessarily generated the new containers yet,
             // so scroll once the layout pass has run.
             Dispatcher.BeginInvoke(new Action(ScrollQueueToCurrent), DispatcherPriority.Loaded);
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsLyricsPaneOpen))
+        {
+            ApplyLyricsPaneState();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.CurrentLyricIndex))
+        {
+            Dispatcher.BeginInvoke(new Action(ScrollLyricsToCurrent), DispatcherPriority.Loaded);
         }
     }
 
@@ -431,6 +561,10 @@ public partial class MainWindow : Window
                 break;
             case Key.F:
                 _viewModel.ToggleFavoriteExecute();
+                e.Handled = true;
+                break;
+            case Key.L:
+                _viewModel.ToggleLyricsPane();
                 e.Handled = true;
                 break;
         }

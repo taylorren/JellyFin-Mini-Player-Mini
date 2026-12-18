@@ -148,3 +148,54 @@ public sealed class JellyfinItemsResult
     [JsonPropertyName("Items")]
     public List<JellyfinNowPlayingItem>? Items { get; set; }
 }
+
+/// <summary>
+/// Response of <c>GET /Audio/{itemId}/Lyrics</c>. The server parses the .lrc file
+/// that sits next to the audio file, so the times are already in ticks.
+/// </summary>
+public sealed class JellyfinLyricDto
+{
+    [JsonPropertyName("Metadata")]
+    public JellyfinLyricMetadata? Metadata { get; set; }
+
+    [JsonPropertyName("Lyrics")]
+    public List<JellyfinLyricLine>? Lyrics { get; set; }
+}
+
+public sealed class JellyfinLyricMetadata
+{
+    /// <summary>True when the .lrc carried timestamps; false for a plain text lyric.</summary>
+    [JsonPropertyName("IsSynced")]
+    public bool? IsSynced { get; set; }
+
+    [JsonPropertyName("Title")]
+    public string? Title { get; set; }
+
+    [JsonPropertyName("Artist")]
+    public string? Artist { get; set; }
+
+    [JsonPropertyName("Album")]
+    public string? Album { get; set; }
+
+    /// <summary>Song length in ticks, when the lyric file declared one.</summary>
+    [JsonPropertyName("Length")]
+    public long? Length { get; set; }
+
+    /// <summary>
+    /// LRC global offset in ticks. Read but currently unused: the sign convention
+    /// differs between generators, so applying it blindly can make a correct file
+    /// look wrong.
+    /// </summary>
+    [JsonPropertyName("Offset")]
+    public long? Offset { get; set; }
+}
+
+public sealed class JellyfinLyricLine
+{
+    [JsonPropertyName("Text")]
+    public string? Text { get; set; }
+
+    /// <summary>Start of the line in ticks. Null when the lyric is not synced.</summary>
+    [JsonPropertyName("Start")]
+    public long? Start { get; set; }
+}

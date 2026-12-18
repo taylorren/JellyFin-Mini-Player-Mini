@@ -45,6 +45,7 @@ Your configuration is automatically saved to `%AppData%\RoundSoundMimic\config.j
 - **Album Art**: Display of current track artwork.
 - **Controls**: Play/pause, previous, and next buttons.
 - **Format Info**: Shows audio format with color coding.
+- **Lyrics**: When the track has a `.lrc` file on the server, a tab on the right edge of the ring opens a side pane with the lyrics. Synced lyrics highlight the current line and scroll automatically; press **L** or right-click → *Show Lyrics* to toggle. The tab is dimmed for tracks without lyrics.
 - **System Tray**: Minimizes to tray for unobtrusive use.
 
 ## Troubleshooting

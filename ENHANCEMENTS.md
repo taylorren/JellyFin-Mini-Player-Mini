@@ -36,8 +36,8 @@ already**; obsolete ideas (seek slider, tray menu, session picker) were removed.
   Player.
 - Transport tooltips on Prev, Play/Pause, Next, Favorite, and Queue.
 - Keyboard shortcuts: Space = play/pause, Left = previous, Right = next,
-  F = favorite. Ignored while the config/queue popup or a text box has focus;
-  Escape closes the queue popup.
+  F = favorite, L = toggle the lyrics pane. Ignored while the config/queue popup
+  or a text box has focus; Escape closes the queue popup.
 - Transcoding badge: reads `TranscodingInfo.TranscodeReasons` from the active
   session and shows `TRANSCODING TO <codec>` with a reason tooltip. Hidden when
   the track is direct-played.
@@ -73,3 +73,23 @@ already**; obsolete ideas (seek slider, tray menu, session picker) were removed.
   be attributed to the client or to us.
 - The system-volume read (NAudio/COM endpoint enumeration) runs on a worker thread
   and no longer blocks the UI thread at the top of every full refresh.
+- Lyrics pane: a tab on the right edge of the ring (16–20px wide, overlaying the
+  edge so it never reflows the transport row) opens a 360px right-hand pane. The
+  pane sits in its own grid column, so the disc keeps its 720px column and does not
+  move when the pane opens; the window grows to the right instead, and is nudged
+  back inside the monitor work area if that would put it off screen. `L` and the
+  right-click menu toggle it. Toggle requests are ignored for tracks known to have
+  no lyrics, and the tab dims so the affordance still tells the truth.
+- Lyrics come from `GET /Audio/{itemId}/Lyrics`. A 404 is the normal "no lyrics"
+  answer, so the service returns `null` instead of throwing, and negative results are
+  cached per item (bounded cache) to avoid re-asking on every skip back and forth.
+  A response is discarded unless its item is still the current one, so a late answer
+  for the previous track cannot paint over the new one.
+- Lyric highlighting interpolates between the 1-second probes: each server-reported
+  position anchors a `Stopwatch` and the current line is recomputed from the
+  interpolated position on a 120 ms timer, which is what makes a seek (either
+  direction) land on the right line immediately. Pauses freeze the anchor. The timer
+  only runs while the pane is open and the sheet is actually synced.
+- Unsynced `.lrc` sheets are rendered without highlighting (a flat text lyric),
+  rather than faking timing that the server did not supply. Empty `.lrc` lines are
+  drawn as a note, keeping the spacing of instrumental gaps.

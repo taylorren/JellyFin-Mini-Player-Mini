@@ -81,6 +81,33 @@ public class MainViewModel : INotifyPropertyChanged
     private string _queueStatusText = "Open the queue while a track is playing.";
     private bool _isQueueLoading;
 
+    // Lyrics pane state. The lyric sheet lives next to the audio file on the server
+    // (.lrc), so it is fetched per item and cached for the lifetime of the process,
+    // including the "no lyrics" answer. Two separate flags decide what is on screen:
+    // _lyricsIntent is the user's wish (survives track changes), while
+    // _lyricsAvailability is what the current track actually has. The pane is visible
+    // only while both agree, so a track without lyrics collapses it and the next
+    // track that has them brings it back without another click.
+    private readonly Dictionary<string, LyricSet?> _lyricsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Diagnostics.Stopwatch _lyricsClock = System.Diagnostics.Stopwatch.StartNew();
+    private DispatcherTimer? _lyricsTimer;
+    private List<LyricLineUi> _lyricLines = new();
+    private IReadOnlyList<LyricLineUi> _lyricsLines = Array.Empty<LyricLineUi>();
+    private LyricSet? _lyrics;
+    private string? _lyricsItemId;
+    private int _lyricsGeneration;
+    private bool _lyricsIntent;
+    private LyricsAvailability _lyricsAvailability = LyricsAvailability.Unavailable;
+    private string _lyricsStatusText = string.Empty;
+    private int _lyricsCurrentIndex = -1;
+    private long _lyricsAnchorTicks;
+    private TimeSpan _lyricsAnchorAt;
+
+    /// <summary>How often the highlighted line is recomputed between session probes.</summary>
+    private const int LyricsTickIntervalMs = 120;
+    /// <summary>Upper bound on cached lyric sheets before the oldest are dropped.</summary>
+    private const int LyricsCacheLimit = 48;
+
     // Timestamp of the session snapshot that produced the current IsPaused value.
     // The newest snapshot wins: a full refresh keeps working (artwork, user data) for
     // a second or more after reading its snapshot, and a probe read in the meantime
@@ -278,6 +305,53 @@ public class MainViewModel : INotifyPropertyChanged
         set => SetProperty(ref _queueStatusText, value);
     }
 
+    /// <summary>Lyric lines for the current track, one entry per .lrc line.</summary>
+    public IReadOnlyList<LyricLineUi> LyricsLines
+    {
+        get => _lyricsLines;
+        private set
+        {
+            _lyricsLines = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>True only when the current track actually has lyrics.</summary>
+    public bool HasLyrics => _lyricsAvailability == LyricsAvailability.Available;
+
+    /// <summary>
+    /// Effective pane visibility: the user wants it AND the track is not known to be
+    /// lyric-less. While a lyric fetch is still in flight the availability is Unknown,
+    /// which keeps the pane open (and its width stable) instead of collapsing and
+    /// re-expanding a moment later.
+    /// </summary>
+    public bool IsLyricsPaneOpen => _lyricsIntent && _lyricsAvailability != LyricsAvailability.Unavailable;
+
+    public string LyricsStatusText
+    {
+        get => _lyricsStatusText;
+        private set => SetProperty(ref _lyricsStatusText, value);
+    }
+
+    public int CurrentLyricIndex => _lyricsCurrentIndex;
+
+    public string LyricsMenuText => _lyricsAvailability switch
+    {
+        LyricsAvailability.Available => _lyricsIntent ? "Hide Lyrics" : "Show Lyrics",
+        LyricsAvailability.Unknown => "Loading Lyrics…",
+        _ => "No Lyrics"
+    };
+
+    /// <summary>The menu entry is disabled when there is nothing to show, so the
+    /// user is told the truth instead of clicking a dead item.</summary>
+    public bool CanToggleLyrics => _lyricsAvailability != LyricsAvailability.Unavailable;
+
+    public string LyricsTabToolTip => !HasLyrics
+        ? "No lyrics for this track"
+        : IsLyricsPaneOpen ? "Hide lyrics (L)" : "Show lyrics (L)";
+
+    public ICommand ToggleLyricsPaneCommand { get; }
+
     public double Progress
     {
         get => _progress;
@@ -335,6 +409,10 @@ public class MainViewModel : INotifyPropertyChanged
             if (SetProperty(ref _hasPlayback, value))
             {
                 OnPropertyChanged(nameof(IsPlaying));
+                // The lyric timer may have been asked to run before playback was
+                // published (a cached sheet is applied while the refresh is still
+                // running), so re-evaluate it whenever the idle state flips.
+                UpdateLyricsTimer();
             }
         }
     }
@@ -358,6 +436,17 @@ public class MainViewModel : INotifyPropertyChanged
         }
 
         _lastPlayStateReadUtc = snapshotUtc;
+
+        if (paused && !IsPaused)
+        {
+            // Freeze the lyric clock at the position it had reached, so a pause does
+            // not leave the highlight drifting forward until the next probe.
+            var freezeAt = GetLyricsPositionTicks();
+            IsPaused = paused;
+            AnchorLyricsClock(freezeAt);
+            return;
+        }
+
         IsPaused = paused;
     }
 
@@ -457,6 +546,7 @@ public class MainViewModel : INotifyPropertyChanged
         MuteCommand = new RelayCommand(MuteExecute);
         FavoriteCommand = new RelayCommand(ToggleFavoriteExecute);
         JumpToQueueItemCommand = new RelayCommand<QueueEntry>(JumpToQueueItemExecute);
+        ToggleLyricsPaneCommand = new RelayCommand(ToggleLyricsPane);
     }
 
 
@@ -712,6 +802,7 @@ public class MainViewModel : INotifyPropertyChanged
                 AlbumText = string.Empty;
                 AlbumArtSource = null;
                 _currentItemId = null;
+                ClearLyrics();
                 IsFavorite = false;
                 _currentRunTimeTicks = 0;
                 _currentPositionTicks = 0;
@@ -733,6 +824,7 @@ public class MainViewModel : INotifyPropertyChanged
             }
 
             _currentItemId = nowPlaying.Id;
+            BeginLyricsForItem(nowPlaying.Id);
             var title = nowPlaying.Name ?? "(unknown title)";
             var artists = nowPlaying.Artists?.Count > 0
                 ? string.Join(", ", nowPlaying.Artists)
@@ -753,6 +845,9 @@ public class MainViewModel : INotifyPropertyChanged
             _localRunTimeTicks = _currentRunTimeTicks;
             _localPositionTicks = Math.Min(_currentPositionTicks, Math.Max(0, _currentRunTimeTicks));
             _currentPositionTicks = _localPositionTicks;
+            // Anchor the lyric clock to the position this refresh just reported so
+            // the highlight is derived from server truth, never from wall time alone.
+            AnchorLyricsClock(_currentPositionTicks);
             var artworkKey = BuildArtworkKey(nowPlaying);
             FormatText = nowPlaying.MediaStreams?.FirstOrDefault(s => s.Type == "Audio")?.Codec?.ToUpperInvariant() ?? nowPlaying.Container?.ToUpperInvariant() ?? "";
             ApplyTranscoding(session);
@@ -822,6 +917,7 @@ public class MainViewModel : INotifyPropertyChanged
             UpdateProgressRing();
             UpdateTrayNowPlayingText("RoundSound Mimic", string.Empty);
             StatusText = ex.Message;
+            ClearLyrics();
         }
     }
 
@@ -1522,6 +1618,7 @@ public class MainViewModel : INotifyPropertyChanged
     {
         StopPlaybackTimer();
         _balloonTimer?.Stop();
+        _lyricsTimer?.Stop();
     }
 
     private void StartPlaybackTimer()
@@ -1606,6 +1703,7 @@ public class MainViewModel : INotifyPropertyChanged
                 {
                     _currentRunTimeTicks = nowPlaying.RunTimeTicks ?? _currentRunTimeTicks;
                     _currentPositionTicks = session?.PlayState?.PositionTicks ?? 0;
+                    AnchorLyricsClock(_currentPositionTicks);
                     Progress = GetProgress(session);
                     UpdateProgressRing();
                     UpdateSeekFromPosition(_currentPositionTicks, _currentRunTimeTicks);
@@ -1618,9 +1716,291 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    // ---- Lyrics -----------------------------------------------------------------
+
+    /// <summary>
+    /// Starts tracking lyrics for the item that is now playing. Cached answers are
+    /// applied immediately (including a cached "no lyrics"); otherwise the pane
+    /// switches to the loading state while the request is in flight.
+    /// </summary>
+    private void BeginLyricsForItem(string? itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            ClearLyrics();
+            return;
+        }
+
+        // Same track: already resolved, cached, or a request is still in flight.
+        if (string.Equals(_lyricsItemId, itemId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _lyricsItemId = itemId;
+        var generation = ++_lyricsGeneration;
+        _lyrics = null;
+        _lyricsCurrentIndex = -1;
+        _lyricLines = new List<LyricLineUi>();
+        LyricsLines = _lyricLines;
+
+        if (_lyricsCache.TryGetValue(itemId, out var cached))
+        {
+            ApplyLyrics(cached);
+            return;
+        }
+
+        _lyricsAvailability = LyricsAvailability.Unknown;
+        LyricsStatusText = "Loading lyrics…";
+        PublishLyricsState();
+        _ = FetchLyricsAsync(itemId, generation);
+    }
+
+    private async Task FetchLyricsAsync(string itemId, int generation)
+    {
+        JellyfinLyricDto? dto = null;
+        try
+        {
+            dto = await _jellyfinService.GetLyricsAsync(_config, itemId).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            TryLog("FetchLyricsAsync", ex);
+        }
+
+        // Discard a response that belongs to a track the user has already left (or
+        // to an older request for the same track): a late lyric sheet must never
+        // overwrite the one for the track that is now playing.
+        if (generation != _lyricsGeneration ||
+            !string.Equals(itemId, _currentItemId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var set = BuildLyricSet(dto);
+        CacheLyrics(itemId, set);
+        ApplyLyrics(set);
+    }
+
+    private static LyricSet? BuildLyricSet(JellyfinLyricDto? dto)
+    {
+        var lines = dto?.Lyrics;
+        if (lines is null || lines.Count == 0)
+        {
+            return null;
+        }
+
+        // Jellyfin 10.10 leaves Metadata.IsSynced out of the response entirely, so
+        // the flag alone would classify every real .lrc as plain text and silently
+        // disable highlighting. Timestamps on the lines are the reliable signal;
+        // the flag is honoured when a server does send it.
+        var isSynced = dto!.Metadata?.IsSynced == true || lines.Any(line => line.Start is not null);
+        var ordered = new List<JellyfinLyricLine>(lines);
+        if (isSynced)
+        {
+            // The lookup assumes chronological order; a hand-edited .lrc is not
+            // guaranteed to be sorted.
+            ordered.Sort((a, b) => (a.Start ?? long.MaxValue).CompareTo(b.Start ?? long.MaxValue));
+        }
+
+        return new LyricSet(ordered, isSynced);
+    }
+
+    private void ApplyLyrics(LyricSet? set)
+    {
+        if (set is null)
+        {
+            _lyrics = null;
+            _lyricsAvailability = LyricsAvailability.Unavailable;
+            _lyricsCurrentIndex = -1;
+            _lyricLines = new List<LyricLineUi>();
+            LyricsLines = _lyricLines;
+            LyricsStatusText = "No lyrics for this track";
+        }
+        else
+        {
+            _lyrics = set;
+            _lyricsAvailability = LyricsAvailability.Available;
+            _lyricsCurrentIndex = -1;
+            _lyricLines = set.Lines.Select(line => new LyricLineUi(line.Text)).ToList();
+            LyricsLines = _lyricLines;
+            LyricsStatusText = set.IsSynced ? string.Empty : "Lyrics are not time-synced";
+            // Start the clock from the position last reported for this track instead
+            // of letting the time since the previous anchor leak into the new sheet.
+            AnchorLyricsClock(_currentPositionTicks);
+        }
+
+        PublishLyricsState();
+        UpdateLyricsHighlight(force: true);
+    }
+
+    /// <summary>Called when playback stops or the track cannot be shown.</summary>
+    private void ClearLyrics()
+    {
+        _lyrics = null;
+        _lyricsItemId = null;
+        _lyricsGeneration++;
+        _lyricsCurrentIndex = -1;
+        _lyricsAvailability = LyricsAvailability.Unavailable;
+        _lyricLines = new List<LyricLineUi>();
+        LyricsLines = _lyricLines;
+        LyricsStatusText = string.Empty;
+        PublishLyricsState();
+    }
+
+    private void CacheLyrics(string itemId, LyricSet? set)
+    {
+        if (_lyricsCache.Count >= LyricsCacheLimit)
+        {
+            _lyricsCache.Clear();
+        }
+
+        _lyricsCache[itemId] = set;
+    }
+
+    /// <summary>Toggles the pane, ignoring the request when the track has no lyrics.</summary>
+    public void ToggleLyricsPane()
+    {
+        if (_lyricsAvailability == LyricsAvailability.Unavailable)
+        {
+            return;
+        }
+
+        _lyricsIntent = !_lyricsIntent;
+        PublishLyricsState();
+        UpdateLyricsHighlight(force: true);
+    }
+
+    private void PublishLyricsState()
+    {
+        OnPropertyChanged(nameof(HasLyrics));
+        OnPropertyChanged(nameof(IsLyricsPaneOpen));
+        OnPropertyChanged(nameof(LyricsMenuText));
+        OnPropertyChanged(nameof(CanToggleLyrics));
+        OnPropertyChanged(nameof(LyricsTabToolTip));
+        UpdateLyricsTimer();
+    }
+
+    /// <summary>
+    /// Records the server-reported position as the new origin for the lyric clock.
+    /// Everything between probes is interpolated locally, so the highlight does not
+    /// snap forward in one-second steps. Every assignment of _currentPositionTicks
+    /// from server truth must call this.
+    /// </summary>
+    private void AnchorLyricsClock(long positionTicks)
+    {
+        _lyricsAnchorTicks = Math.Max(0, positionTicks);
+        _lyricsAnchorAt = _lyricsClock.Elapsed;
+    }
+
+    private long GetLyricsPositionTicks()
+    {
+        if (!HasPlayback)
+        {
+            return 0;
+        }
+
+        if (IsPaused)
+        {
+            return _lyricsAnchorTicks;
+        }
+
+        var elapsed = _lyricsClock.Elapsed - _lyricsAnchorAt;
+        var ticks = _lyricsAnchorTicks + (long)(elapsed.TotalSeconds * TimeSpan.TicksPerSecond);
+        if (_currentRunTimeTicks > 0)
+        {
+            ticks = Math.Min(ticks, _currentRunTimeTicks);
+        }
+
+        return Math.Max(0, ticks);
+    }
+
+    /// <summary>
+    /// Recomputes the highlighted line from the interpolated position. The index is
+    /// derived from scratch every time ("last line whose Start is at or before the
+    /// position") instead of advancing monotonically, so a backward seek lands on the
+    /// right line immediately.
+    /// </summary>
+    private void UpdateLyricsHighlight(bool force = false)
+    {
+        if (_lyrics is null || !_lyrics.IsSynced)
+        {
+            if (force && _lyricsCurrentIndex != -1)
+            {
+                _lyricsCurrentIndex = -1;
+                foreach (var line in _lyricLines)
+                {
+                    line.IsCurrent = false;
+                    line.IsPast = false;
+                }
+
+                OnPropertyChanged(nameof(CurrentLyricIndex));
+            }
+
+            return;
+        }
+
+        var position = GetLyricsPositionTicks();
+        var index = -1;
+        var lines = _lyrics.Lines;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            // A synced sheet can still contain untimed lines (markers, blank
+            // separators). They must not be treated as starting at 0:1, otherwise
+            // the last such line would become the highlight for the whole song.
+            if (lines[i].Start is not long start)
+            {
+                continue;
+            }
+
+            if (start > position)
+            {
+                break;
+            }
+
+            index = i;
+        }
+
+        if (!force && index == _lyricsCurrentIndex)
+        {
+            return;
+        }
+
+        _lyricsCurrentIndex = index;
+        for (var i = 0; i < _lyricLines.Count; i++)
+        {
+            _lyricLines[i].IsCurrent = i == index;
+            _lyricLines[i].IsPast = index >= 0 && i < index;
+        }
+
+        OnPropertyChanged(nameof(CurrentLyricIndex));
+    }
+
+    private void UpdateLyricsTimer()
+    {
+        var shouldRun = IsLyricsPaneOpen && _lyrics is { IsSynced: true } && HasPlayback;
+        if (!shouldRun)
+        {
+            _lyricsTimer?.Stop();
+            return;
+        }
+
+        if (_lyricsTimer is null)
+        {
+            _lyricsTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(LyricsTickIntervalMs)
+            };
+            _lyricsTimer.Tick += (_, _) => UpdateLyricsHighlight();
+        }
+
+        _lyricsTimer.Start();
+    }
+
     private void SyncUiFromLocalPosition()
     {
         _currentPositionTicks = _localPositionTicks;
+        AnchorLyricsClock(_currentPositionTicks);
         Progress = _localRunTimeTicks > 0 ? Math.Clamp(_localPositionTicks / (double)_localRunTimeTicks, 0, 1) : 0;
         UpdateProgressRing();
         UpdateSeekFromPosition(_localPositionTicks, _localRunTimeTicks);
@@ -1671,6 +2051,81 @@ public sealed class QueueEntry
     public string Title { get; init; } = string.Empty;
     public string Subtitle { get; init; } = string.Empty;
     public bool IsCurrent { get; init; }
+}
+
+internal enum LyricsAvailability
+{
+    /// <summary>The lyric request for the current item has not completed yet.</summary>
+    Unknown,
+    Available,
+    Unavailable
+}
+
+/// <summary>A parsed lyric sheet: the server's lines plus whether they carry timing.</summary>
+public sealed class LyricSet
+{
+    public LyricSet(List<JellyfinLyricLine> lines, bool isSynced)
+    {
+        Lines = lines;
+        IsSynced = isSynced;
+    }
+
+    public IReadOnlyList<JellyfinLyricLine> Lines { get; }
+
+    /// <summary>False for a plain text lyric, where highlighting would be guesswork.</summary>
+    public bool IsSynced { get; }
+}
+
+/// <summary>
+/// One lyric line as bound to the pane. Empty lines in an .lrc mark instrumental
+/// gaps, so they are rendered as a note instead of collapsing the spacing.
+/// </summary>
+public sealed class LyricLineUi : INotifyPropertyChanged
+{
+    private bool _isCurrent;
+    private bool _isPast;
+
+    public LyricLineUi(string? text)
+    {
+        Text = string.IsNullOrWhiteSpace(text) ? "♪" : text;
+        IsInstrumental = string.IsNullOrWhiteSpace(text);
+    }
+
+    public string Text { get; }
+
+    public bool IsInstrumental { get; }
+
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        set
+        {
+            if (_isCurrent == value)
+            {
+                return;
+            }
+
+            _isCurrent = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCurrent)));
+        }
+    }
+
+    public bool IsPast
+    {
+        get => _isPast;
+        set
+        {
+            if (_isPast == value)
+            {
+                return;
+            }
+
+            _isPast = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPast)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public class RelayCommand : ICommand
