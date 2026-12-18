@@ -226,6 +226,12 @@ public partial class MainWindow : Window
 
     private void QueueButton_OnClick(object sender, RoutedEventArgs e)
     {
+        ToggleQueuePopup();
+    }
+
+    /// <summary>Opens or closes the queue popup (Queue button and Q hotkey).</summary>
+    private void ToggleQueuePopup()
+    {
         if (_queuePopup is null)
         {
             return;
@@ -524,7 +530,11 @@ public partial class MainWindow : Window
         // button must activate that button, not toggle playback.
         if (_configPopup?.IsOpen == true || _queuePopup?.IsOpen == true || Keyboard.FocusedElement is TextBoxBase)
         {
-            if (e.Key == Key.Escape && _queuePopup?.IsOpen == true)
+            // The queue popup swallows the plain hotkeys, but Escape and Q still
+            // close it (Q is documented as a toggle, so it must work both ways).
+            if (_configPopup?.IsOpen != true
+                && _queuePopup?.IsOpen == true
+                && (e.Key == Key.Escape || e.Key == Key.Q))
             {
                 _queuePopup.IsOpen = false;
                 e.Handled = true;
@@ -568,6 +578,10 @@ public partial class MainWindow : Window
                 break;
             case Key.L:
                 _viewModel.ToggleLyricsPane();
+                e.Handled = true;
+                break;
+            case Key.Q:
+                ToggleQueuePopup();
                 e.Handled = true;
                 break;
         }
